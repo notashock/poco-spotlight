@@ -103,4 +103,15 @@
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Mic Button: Tapping launches Spotlight directly in Voice Search -->
+    <ImageView
+        android:id="@+id/widget_btn_mic"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
+        android:layout_marginStart="10dp"
+        android:contentDescription="Voice search"
+        android:padding="6dp"
+        android:src="@drawable/ic_mic"
+        android:tint="#F5EDE4" />
 </LinearLayout>

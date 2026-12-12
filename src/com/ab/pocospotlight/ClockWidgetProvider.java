@@ -32,6 +32,8 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.clock_greeting, greeting);
 
             Intent spotlightIntent = new Intent(context, SpotlightActivity.class);
+            spotlightIntent.setAction("com.ab.pocospotlight.OPEN_SEARCH");
+            spotlightIntent.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
             spotlightIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
 
             PendingIntent pendingIntent = PendingIntent.getActivity(
@@ -41,6 +43,19 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
             views.setOnClickPendingIntent(R.id.widget_root, pendingIntent);
+
+            Intent voiceIntent = new Intent(context, SpotlightActivity.class);
+            voiceIntent.setAction("com.ab.pocospotlight.OPEN_VOICE");
+            voiceIntent.putExtra(SpotlightActivity.EXTRA_START_MIC, true);
+            voiceIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+
+            PendingIntent voicePendingIntent = PendingIntent.getActivity(
+                    context,
+                    1,
+                    voiceIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+            views.setOnClickPendingIntent(R.id.widget_btn_mic, voicePendingIntent);
 
             appWidgetManager.updateAppWidget(appWidgetId, views);
         }

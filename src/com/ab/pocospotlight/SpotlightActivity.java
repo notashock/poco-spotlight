@@ -72,6 +72,7 @@ public class SpotlightActivity extends Activity {
     private static final int REQ_MEDIA = 102;
     private static final int REQ_AUDIO = 103;
     private static final int MAX_RESULTS = 12;
+    public static final String EXTRA_START_MIC = "com.ab.pocospotlight.EXTRA_START_MIC";
     private static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_RECENT_FOLDERS = "recent_folders";
     private static final String KEY_RECENT_ITEMS = "recent_items";
@@ -349,7 +350,7 @@ public class SpotlightActivity extends Activity {
         playFastPopIn();
         onQueryChanged("");
         focusKeyboard();
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_START_MIC, false)) {
             mainHandler.post(this::startVoiceSearch);
         }
     }
@@ -389,9 +390,12 @@ public class SpotlightActivity extends Activity {
             searchInput.setText("");
             isUpdatingFromVoice = false;
             playFastPopIn();
+            onQueryChanged("");
             focusKeyboard();
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (intent != null && intent.getBooleanExtra(EXTRA_START_MIC, false)) {
                 mainHandler.post(this::startVoiceSearch);
+            } else {
+                stopVoiceSearch();
             }
         }
     }
