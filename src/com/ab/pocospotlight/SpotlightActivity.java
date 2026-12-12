@@ -2,13 +2,13 @@ package com.ab.pocospotlight;
 
 import android.Manifest;
 import android.app.Activity;
-import android.app.ActivityOptions;
+import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
@@ -24,6 +24,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.AlarmClock;
 import android.provider.ContactsContract;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
@@ -75,14 +76,9 @@ public class SpotlightActivity extends Activity {
     private static final String KEY_RECENT_ITEMS = "recent_items";
     private static final String KEY_LEARNED_HITS = "learned_hits";
     private static final String KEY_LEARNED_ASSOC = "learned_assoc";
-    private static final String KEY_APP_MODES = "app_modes";
     private static final int MAX_RECENT_FOLDERS = 10;
     private static final int MAX_RECENT_ITEMS = 15;
     private static final int MAX_LEARNED_ENTRIES = 100;
-
-    private static final int MODE_NORMAL = 0;
-    private static final int MODE_FLOATING = 1;
-    private static final int MODE_SPLIT = 2;
 
     // Lightweight static app, recent, self-learning & query-result caches
     private static volatile List<AppEntry> sAppIndex = null;
@@ -92,7 +88,6 @@ public class SpotlightActivity extends Activity {
     private static volatile List<RecentEntry> sRecentItems = null;
     private static volatile Map<String, Integer> sLearnedHits = null;
     private static volatile Map<String, Integer> sLearnedAssoc = null;
-    private static volatile Map<String, Integer> sAppModes = null;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
     private static final String[][] NUM_PAIRS = new String[][]{
@@ -115,15 +110,15 @@ public class SpotlightActivity extends Activity {
         final String initials;
         final String packageName;
         final Intent launchIntent;
-        final boolean supportsMultiWindow;
+        final boolean canUninstall;
 
-        AppEntry(String title, String packageName, Intent launchIntent, boolean supportsMultiWindow) {
+        AppEntry(String title, String packageName, Intent launchIntent, boolean canUninstall) {
             this.title = title;
             this.titleLower = title.toLowerCase(Locale.ROOT);
             this.initials = extractInitials(this.titleLower);
             this.packageName = packageName;
             this.launchIntent = launchIntent;
-            this.supportsMultiWindow = supportsMultiWindow;
+            this.canUninstall = canUninstall;
         }
     }
 
@@ -192,8 +187,12 @@ public class SpotlightActivity extends Activity {
         String subtitle;
         String badge;
         String appPackage; // Lazy-loaded via LruCache
-        String folderKey;  // Non-null for storage files
-        boolean supportsMultiWindow;
+        String folderKey;  // Non-null for storage files/folders
+        String filePath;   // Local path for delete
+        Uri mediaUri;      // MediaStore URI for delete
+        Uri contactUri;    // Contact URI for edit
+        boolean isDirectory;
+        boolean canUninstall;
         int actionId;      // Non-zero for built-in device functions
         int iconResId;
         Drawable icon;
@@ -226,8 +225,6 @@ public class SpotlightActivity extends Activity {
     private ResultAdapter adapter;
     private String currentQuery = "";
     private Runnable pendingIoTask;
-    private Runnable autoLaunchRunnable;
-    private int autoLaunchSecondsLeft = 0;
     private boolean isClosing = false;
     private boolean isFetchingIo = false;
     private boolean pendingOpenCommand = false;
@@ -349,7 +346,6 @@ public class SpotlightActivity extends Activity {
         if (pendingIoTask != null) {
             mainHandler.removeCallbacks(pendingIoTask);
         }
-        cancelAutoLaunchTimer();
         destroySpeechRecognizer();
         iconCache.evictAll();
     }
@@ -384,7 +380,6 @@ public class SpotlightActivity extends Activity {
             return;
         }
         isClosing = true;
-        cancelAutoLaunchTimer();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null && searchInput != null) {
             imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
@@ -638,7 +633,6 @@ public class SpotlightActivity extends Activity {
             if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(ctx);
             if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
             if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
-            if (sAppModes == null) sAppModes = loadCountMapStatic(ctx, KEY_APP_MODES);
             if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
             if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
@@ -650,7 +644,6 @@ public class SpotlightActivity extends Activity {
         if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(this);
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
-        if (sAppModes == null) sAppModes = loadCountMapStatic(this, KEY_APP_MODES);
         if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
         if (sSettingIndex == null || sAppIndex == null) {
             IO_EXECUTOR.execute(() -> {
@@ -676,21 +669,13 @@ public class SpotlightActivity extends Activity {
             Intent launch = pm.getLaunchIntentForPackage(pkg);
             if (launch == null) continue;
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-            boolean multiWindow = isActivityResizeable(info.activityInfo);
-            list.add(new AppEntry(info.loadLabel(pm).toString(), pkg, launch, multiWindow));
+            int flags = info.activityInfo.applicationInfo.flags;
+            boolean canUninstall = (flags & ApplicationInfo.FLAG_SYSTEM) == 0
+                    || (flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+            list.add(new AppEntry(info.loadLabel(pm).toString(), pkg, launch, canUninstall));
         }
         Collections.sort(list, Comparator.comparing(a -> a.titleLower));
         return list;
-    }
-
-    private static boolean isActivityResizeable(ActivityInfo ai) {
-        if (ai == null) return false;
-        try {
-            int resizeMode = ActivityInfo.class.getField("resizeMode").getInt(ai);
-            return resizeMode != 0; // 0 = RESIZE_MODE_UNRESIZEABLE
-        } catch (Throwable ignored) {
-            return true;
-        }
     }
 
     private static final int ACT_VOL_UP = 1;
@@ -737,59 +722,59 @@ public class SpotlightActivity extends Activity {
         addVerifiedSetting(pm, list, "Wireless & Private DNS", "Network & internet", Settings.ACTION_WIRELESS_SETTINGS);
 
         // Display & Appearance
-        addVerifiedSetting(pm, list, "Display & Brightness", "Refresh rate, reading mode, color", Settings.ACTION_DISPLAY_SETTINGS);
-        addVerifiedSetting(pm, list, "Dark Mode", "Dark theme & schedule", "android.settings.DARK_THEME_SETTINGS");
-        addVerifiedSetting(pm, list, "Adaptive Brightness", "Auto brightness", "android.settings.ADAPTIVE_BRIGHTNESS_SETTINGS");
-        addVerifiedSetting(pm, list, "Auto-Rotate Screen", "Screen orientation", "android.settings.AUTO_ROTATE_SETTINGS");
-        addVerifiedSetting(pm, list, "Always-On / Screen Saver", "Daydream & ambient display", Settings.ACTION_DREAM_SETTINGS);
-        addVerifiedSetting(pm, list, "Home Screen & Default Launcher", "Launcher & home settings", Settings.ACTION_HOME_SETTINGS);
+        addVerifiedSetting(pm, list, "Display & Brightness", "Refresh rate 120hz 60hz reading mode font screen", Settings.ACTION_DISPLAY_SETTINGS);
+        addVerifiedSetting(pm, list, "Dark Mode", "Dark theme night mode schedule", "android.settings.DARK_THEME_SETTINGS");
+        addVerifiedSetting(pm, list, "Adaptive Brightness", "Auto brightness screen level", "android.settings.ADAPTIVE_BRIGHTNESS_SETTINGS");
+        addVerifiedSetting(pm, list, "Auto-Rotate Screen", "Screen orientation rotation portrait landscape", "android.settings.AUTO_ROTATE_SETTINGS");
+        addVerifiedSetting(pm, list, "Always-On Display", "AOD daydream ambient screen saver", Settings.ACTION_DREAM_SETTINGS);
+        addVerifiedSetting(pm, list, "Home Screen & Launcher", "Default launcher poco home layout", Settings.ACTION_HOME_SETTINGS);
 
         // Sound, Notifications & DND
-        addVerifiedSetting(pm, list, "Sound & Vibration", "Volume, ringtone, haptics", Settings.ACTION_SOUND_SETTINGS);
-        addVerifiedSetting(pm, list, "Do Not Disturb", "Zen mode & silence rules", "android.settings.ZEN_MODE_SETTINGS");
-        addVerifiedSetting(pm, list, "App Notifications", "All apps notification toggles", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS);
+        addVerifiedSetting(pm, list, "Sound & Vibration", "Volume ringtone haptics media alarm", Settings.ACTION_SOUND_SETTINGS);
+        addVerifiedSetting(pm, list, "Do Not Disturb", "DND zen mode silence rules", "android.settings.ZEN_MODE_SETTINGS");
+        addVerifiedSetting(pm, list, "App Notifications", "Notification badges alerts channels", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS);
         addVerifiedSetting(pm, list, "Notification Access", "Notification listeners", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
 
         // Battery & Storage
-        addVerifiedSetting(pm, list, "Battery", "Power usage & stats", Intent.ACTION_POWER_USAGE_SUMMARY);
-        addVerifiedSetting(pm, list, "Battery Saver", "Power saving mode", Settings.ACTION_BATTERY_SAVER_SETTINGS);
+        addVerifiedSetting(pm, list, "Battery", "Power usage charging stats", Intent.ACTION_POWER_USAGE_SUMMARY);
+        addVerifiedSetting(pm, list, "Battery Saver", "Power saving ultra mode", Settings.ACTION_BATTERY_SAVER_SETTINGS);
         addVerifiedSetting(pm, list, "Battery Optimization", "Unrestricted background apps", Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-        addVerifiedSetting(pm, list, "Storage", "Internal storage & space", Settings.ACTION_INTERNAL_STORAGE_SETTINGS);
+        addVerifiedSetting(pm, list, "Storage", "Internal storage space cleaner files", Settings.ACTION_INTERNAL_STORAGE_SETTINGS);
 
         // Apps & Permissions
-        addVerifiedSetting(pm, list, "Apps", "Installed applications", Settings.ACTION_APPLICATION_SETTINGS);
-        addVerifiedSetting(pm, list, "Manage All Apps", "App info, clear cache, uninstall", Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS);
-        addVerifiedSetting(pm, list, "Default Apps", "Default browser, dialer, launcher", Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS);
-        addVerifiedSetting(pm, list, "Cloned Apps / Dual Apps", "Dual app instances", "android.settings.MANAGE_CLONED_APPS_SETTINGS");
-        addVerifiedSetting(pm, list, "Display Over Other Apps", "Overlay / floating window permission", Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+        addVerifiedSetting(pm, list, "Apps", "Installed applications permissions", Settings.ACTION_APPLICATION_SETTINGS);
+        addVerifiedSetting(pm, list, "Manage All Apps", "App info clear cache uninstall storage", Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS);
+        addVerifiedSetting(pm, list, "Default Apps", "Default browser dialer assistant launcher", Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS);
+        addVerifiedSetting(pm, list, "Cloned Apps / Dual Apps", "Dual app instances parallel", "android.settings.MANAGE_CLONED_APPS_SETTINGS");
+        addVerifiedSetting(pm, list, "Display Over Other Apps", "Overlay floating window permission", Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
         addVerifiedSetting(pm, list, "Install Unknown Apps", "Sideload APK permissions", Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
         addVerifiedSetting(pm, list, "All Files Access", "Storage manager permissions", Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
         addVerifiedSetting(pm, list, "Usage Access", "Apps with usage data access", Settings.ACTION_USAGE_ACCESS_SETTINGS);
         addVerifiedSetting(pm, list, "Modify System Settings", "Write system settings access", Settings.ACTION_MANAGE_WRITE_SETTINGS);
 
         // Security, Biometrics & Privacy
-        addVerifiedSetting(pm, list, "Security & Privacy", "Lock screen & encryption", Settings.ACTION_SECURITY_SETTINGS);
-        addVerifiedSetting(pm, list, "Privacy", "Permissions & privacy dashboard", Settings.ACTION_PRIVACY_SETTINGS);
-        addVerifiedSetting(pm, list, "Lock Screen", "Screen lock, PIN, pattern", "android.settings.LOCK_SCREEN_SETTINGS");
-        addVerifiedSetting(pm, list, "Fingerprint", "Fingerprint unlock & enrolled fingers", "android.settings.FINGERPRINT_SETTINGS");
+        addVerifiedSetting(pm, list, "Security & Privacy", "Lock screen encryption biometrics", Settings.ACTION_SECURITY_SETTINGS);
+        addVerifiedSetting(pm, list, "Privacy", "Permissions privacy dashboard", Settings.ACTION_PRIVACY_SETTINGS);
+        addVerifiedSetting(pm, list, "Lock Screen", "Screen lock PIN password pattern sleep", "android.settings.LOCK_SCREEN_SETTINGS");
+        addVerifiedSetting(pm, list, "Fingerprint", "Fingerprint unlock enrolled fingers", "android.settings.FINGERPRINT_SETTINGS");
         addVerifiedSetting(pm, list, "Face Unlock", "Face recognition settings", "android.settings.FACE_SETTINGS");
-        addVerifiedSetting(pm, list, "Location & GPS", "App location access", Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+        addVerifiedSetting(pm, list, "Location & GPS", "App location access GPS", Settings.ACTION_LOCATION_SOURCE_SETTINGS);
 
         // System, Accessibility & Accounts
-        addVerifiedSetting(pm, list, "Accessibility", "TalkBack, display size, captions", Settings.ACTION_ACCESSIBILITY_SETTINGS);
-        addVerifiedSetting(pm, list, "Color & Motion", "Color correction & remove animations", "android.settings.ACCESSIBILITY_COLOR_MOTION_SETTINGS");
+        addVerifiedSetting(pm, list, "Accessibility", "TalkBack display size captions downloaded apps", Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        addVerifiedSetting(pm, list, "Color & Motion", "Color correction remove animations", "android.settings.ACCESSIBILITY_COLOR_MOTION_SETTINGS");
         addVerifiedSetting(pm, list, "Color Inversion", "Invert display colors", "android.settings.COLOR_INVERSION_SETTINGS");
         addVerifiedSetting(pm, list, "One-Handed Mode", "One-handed gesture settings", "android.settings.action.ONE_HANDED_SETTINGS");
-        addVerifiedSetting(pm, list, "Languages & Input", "System language & spell checker", Settings.ACTION_INPUT_METHOD_SETTINGS);
-        addVerifiedSetting(pm, list, "Locale & Languages", "App & system languages", Settings.ACTION_LOCALE_SETTINGS);
-        addVerifiedSetting(pm, list, "Date & Time", "Time zone, 24-hour format", Settings.ACTION_DATE_SETTINGS);
-        addVerifiedSetting(pm, list, "Accounts & Sync", "Google, Xiaomi & auto-sync", Settings.ACTION_SYNC_SETTINGS);
+        addVerifiedSetting(pm, list, "Languages & Input", "Keyboard gboard spell checker", Settings.ACTION_INPUT_METHOD_SETTINGS);
+        addVerifiedSetting(pm, list, "Locale & Languages", "App system languages", Settings.ACTION_LOCALE_SETTINGS);
+        addVerifiedSetting(pm, list, "Date & Time", "Time zone 24-hour format", Settings.ACTION_DATE_SETTINGS);
+        addVerifiedSetting(pm, list, "Accounts & Sync", "Google Xiaomi auto-sync", Settings.ACTION_SYNC_SETTINGS);
         addVerifiedSetting(pm, list, "Add Account", "Sign in to a new account", "android.settings.ADD_ACCOUNT_SETTINGS");
-        addVerifiedSetting(pm, list, "Backup & Reset", "Factory reset & backup", Settings.ACTION_PRIVACY_SETTINGS);
+        addVerifiedSetting(pm, list, "Backup & Reset", "Factory reset backup", Settings.ACTION_PRIVACY_SETTINGS);
         addVerifiedSetting(pm, list, "Printing", "Print services", Settings.ACTION_PRINT_SETTINGS);
         addVerifiedSetting(pm, list, "Device Name", "Rename your phone", "android.settings.DEVICE_NAME_EDIT");
-        addVerifiedSetting(pm, list, "About Phone", "HyperOS version, specs, IMEI", Settings.ACTION_DEVICE_INFO_SETTINGS);
-        addVerifiedSetting(pm, list, "Developer Options", "USB debugging & animation scales", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+        addVerifiedSetting(pm, list, "About Phone", "HyperOS MIUI version specs IMEI system update", Settings.ACTION_DEVICE_INFO_SETTINGS);
+        addVerifiedSetting(pm, list, "Developer Options", "USB debugging adb oem unlock animation scales", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
         addVerifiedSetting(pm, list, "System Settings", "All device settings", Settings.ACTION_SETTINGS);
         addVerifiedSetting(pm, list, "Clock & Alarms", "Alarms, timer & stopwatch", AlarmClock.ACTION_SHOW_ALARMS);
 
@@ -807,7 +792,6 @@ public class SpotlightActivity extends Activity {
         if (pendingIoTask != null) {
             mainHandler.removeCallbacks(pendingIoTask);
         }
-        cancelAutoLaunchTimer();
         final int seq = querySeq.incrementAndGet();
 
         inMemoryResults.clear();
@@ -864,10 +848,10 @@ public class SpotlightActivity extends Activity {
                     if (s >= 0) {
                         SearchItem item = new SearchItem();
                         item.title = app.title;
-                        item.subtitle = getAppSubtitle(app.packageName);
+                        item.subtitle = "Application";
                         item.badge = "App";
                         item.appPackage = app.packageName;
-                        item.supportsMultiWindow = app.supportsMultiWindow;
+                        item.canUninstall = app.canUninstall;
                         item.intent = app.launchIntent;
                         int learned = getLearnedBoost(qLower, app.titleLower, "App");
                         item.score = computeRankScore(s, 100, learned);
@@ -903,7 +887,7 @@ public class SpotlightActivity extends Activity {
                     int s = scoreMatchVariants(st.titleLower, st.initials, qVariants);
                     if (s < 0) {
                         int subScore = scoreMatchVariants(st.subtitleLower, "", qVariants);
-                        if (subScore >= 0) s = 2 + subScore;
+                        if (subScore >= 0) s = 1 + Math.min(2, subScore);
                     }
                     if (s >= 0) {
                         SearchItem item = new SearchItem();
@@ -953,7 +937,7 @@ public class SpotlightActivity extends Activity {
                 }
             }
 
-            if (!inMemoryResults.isEmpty()) {
+            if (!inMemoryResults.isEmpty() && sAppIndex != null && sSettingIndex != null) {
                 sQueryCache.put(qLower, new ArrayList<>(inMemoryResults));
             }
         }
@@ -1063,12 +1047,8 @@ public class SpotlightActivity extends Activity {
             resultsList.setVisibility(View.VISIBLE);
         }
         adapter.notifyDataSetChanged();
-        if (!isFetchingIo) {
-            if (pendingOpenCommand) {
-                tryExecuteOpenCommand();
-            } else {
-                scheduleAutoLaunchIfSaved();
-            }
+        if (!isFetchingIo && pendingOpenCommand) {
+            tryExecuteOpenCommand();
         }
     }
 
@@ -1294,13 +1274,14 @@ public class SpotlightActivity extends Activity {
                     }
                     if (s < 0) s = 4;
 
+                    Uri contactUri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, String.valueOf(contactId));
                     SearchItem item = new SearchItem();
                     item.title = name;
                     item.subtitle = number != null ? number : "";
                     item.badge = "Contact";
+                    item.contactUri = contactUri;
                     item.iconResId = R.drawable.ic_contact;
-                    item.intent = new Intent(Intent.ACTION_VIEW,
-                            Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, String.valueOf(contactId)));
+                    item.intent = new Intent(Intent.ACTION_VIEW, contactUri);
                     item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     item.score = computeRankScore(s, 200, getLearnedBoost(qLower, nameLower, "Contact"));
                     out.add(item);
@@ -1337,7 +1318,7 @@ public class SpotlightActivity extends Activity {
                 nameOr.append(MediaStore.Files.FileColumns.DISPLAY_NAME).append(" LIKE ?");
                 selArgsList.add(buildLikePattern(qVariants.get(i)));
             }
-            nameOr.append(") AND ").append(MediaStore.Files.FileColumns.MIME_TYPE).append(" IS NOT NULL");
+            nameOr.append(")");
             String selection = nameOr.toString();
             String[] selArgs = selArgsList.toArray(new String[0]);
 
@@ -1367,39 +1348,60 @@ public class SpotlightActivity extends Activity {
                     String filePath = c.getString(4);
                     if (name == null || name.isEmpty()) continue;
 
-                    String resolvedMime = resolveMimeType(name, mime);
-                    Uri openUri;
-                    if (filePath != null && new File(filePath).canRead()) {
-                        openUri = SpotlightFileProvider.getUriForPath(filePath);
-                    } else if (resolvedMime.startsWith("image/")) {
-                        openUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
-                    } else if (resolvedMime.startsWith("video/")) {
-                        openUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
-                    } else if (resolvedMime.startsWith("audio/")) {
-                        openUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
-                    } else {
-                        openUri = ContentUris.withAppendedId(filesUri, id);
-                    }
+                    File localFile = (filePath != null && !filePath.isEmpty()) ? new File(filePath) : null;
+                    boolean isDir = (localFile != null && localFile.isDirectory());
 
-                    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
-                    viewIntent.setDataAndType(openUri, resolvedMime);
-                    viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    Uri mediaUri = ContentUris.withAppendedId(filesUri, id);
+                    Intent viewIntent;
+                    int iconRes;
+                    String badge;
+
+                    if (isDir) {
+                        badge = "Folder";
+                        iconRes = R.drawable.ic_folder;
+                        viewIntent = buildFolderIntent(filePath);
+                    } else {
+                        String resolvedMime = resolveMimeType(name, mime);
+                        Uri openUri;
+                        if (localFile != null && localFile.canRead()) {
+                            openUri = SpotlightFileProvider.getUriForPath(filePath);
+                        } else if (resolvedMime.startsWith("image/")) {
+                            openUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                        } else if (resolvedMime.startsWith("video/")) {
+                            openUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+                        } else if (resolvedMime.startsWith("audio/")) {
+                            openUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
+                        } else {
+                            openUri = mediaUri;
+                        }
+                        viewIntent = new Intent(Intent.ACTION_VIEW);
+                        viewIntent.setDataAndType(openUri, resolvedMime);
+                        viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        iconRes = pickFileIconRes(name, resolvedMime);
+                        badge = null;
+                    }
 
                     String folderKey = normalizeFolderKey(relPath, filePath);
                     String nameLower = name.toLowerCase(Locale.ROOT);
                     int s = scoreMatchVariants(nameLower, "", qVariants);
                     int matchScore = (s >= 0) ? s : 5;
                     int recentIdx = (recentFolders != null && folderKey != null) ? recentFolders.indexOf(folderKey) : -1;
-                    int learned = getLearnedBoost(qLower, nameLower, "File");
+                    if (badge == null) {
+                        badge = (recentIdx == 0) ? "Recent" : "File";
+                    }
+                    int learned = getLearnedBoost(qLower, nameLower, badge);
 
                     SearchItem item = new SearchItem();
                     item.title = name;
-                    item.subtitle = (relPath != null && !relPath.isEmpty()) ? relPath : "Storage";
-                    item.badge = (recentIdx == 0) ? "Recent" : "File";
+                    item.subtitle = (relPath != null && !relPath.isEmpty()) ? relPath : (isDir ? filePath : "Storage");
+                    item.badge = badge;
                     item.folderKey = folderKey;
-                    item.iconResId = pickFileIconRes(name, resolvedMime);
+                    item.filePath = filePath;
+                    item.mediaUri = mediaUri;
+                    item.isDirectory = isDir;
+                    item.iconResId = iconRes;
                     item.intent = viewIntent;
-                    int catWeight = (recentIdx >= 0) ? (400 + recentIdx * 10) : 500;
+                    int catWeight = (recentIdx >= 0) ? (400 + recentIdx * 10) : (isDir ? 480 : 500);
                     item.score = computeRankScore(matchScore, catWeight, learned);
                     out.add(item);
                 }
@@ -1451,7 +1453,7 @@ public class SpotlightActivity extends Activity {
         SearchItem bestFileOrApp = null;
         for (SearchItem item : displayedResults) {
             if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
-            if ("File".equals(item.badge) || "Recent".equals(item.badge)) {
+            if ("File".equals(item.badge) || "Recent".equals(item.badge) || "Folder".equals(item.badge)) {
                 launchSearchItem(item);
                 return;
             }
@@ -1481,12 +1483,7 @@ public class SpotlightActivity extends Activity {
     }
 
     private void launchSearchItem(SearchItem item) {
-        launchAppWithMode(item, MODE_NORMAL);
-    }
-
-    private void launchAppWithMode(SearchItem item, int mode) {
         if (item == null) return;
-        cancelAutoLaunchTimer();
         if (item.actionId != 0) {
             executeDeviceAction(item.actionId);
             return;
@@ -1499,44 +1496,22 @@ public class SpotlightActivity extends Activity {
             recordRecentItem(item, currentQuery);
             recordLearnedPattern(currentQuery, item);
         }
-        if ("App".equals(item.badge) && item.appPackage != null) {
-            recordAppMode(item.appPackage, mode);
-        }
         try {
-            if (mode == MODE_FLOATING) {
-                ActivityOptions opts = ActivityOptions.makeBasic();
-                int w = getResources().getDisplayMetrics().widthPixels;
-                int h = getResources().getDisplayMetrics().heightPixels;
-                Rect bounds = new Rect((int) (w * 0.08f), (int) (h * 0.14f), (int) (w * 0.92f), (int) (h * 0.72f));
-                opts.setLaunchBounds(bounds);
-                try {
-                    ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(opts, 5);
-                } catch (Throwable ignored) {
-                }
-                startActivity(item.intent, opts.toBundle());
-                finish();
-                return;
-            } else if (mode == MODE_SPLIT) {
-                if (!SpotlightAccessibilityService.isEnabled()) {
-                    Toast.makeText(this, "Enable Spotlight Accessibility for Split Screen", Toast.LENGTH_SHORT).show();
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                    return;
-                }
-                SpotlightAccessibilityService.toggleSplitScreen();
-                Intent splitIntent = new Intent(item.intent);
-                splitIntent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_NEW_TASK);
-                mainHandler.postDelayed(() -> {
-                    try {
-                        startActivity(splitIntent);
-                    } catch (Exception ignored) {
-                    }
-                }, 320);
-                finish();
-                return;
-            }
             startActivity(item.intent);
             finish();
         } catch (Exception e) {
+            if (item.isDirectory) {
+                Intent fm = getPackageManager().getLaunchIntentForPackage("com.mi.android.globalFileexplorer");
+                if (fm != null) {
+                    try {
+                        fm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(fm);
+                        finish();
+                        return;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
             try {
                 Intent chooser = Intent.createChooser(item.intent, "Open " + item.title);
                 chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1548,8 +1523,98 @@ public class SpotlightActivity extends Activity {
         }
     }
 
+    private Intent buildFolderIntent(String folderPath) {
+        try {
+            String extRoot = Environment.getExternalStorageDirectory().getAbsolutePath();
+            String rel = folderPath.startsWith(extRoot) ? folderPath.substring(extRoot.length()) : folderPath;
+            if (rel.startsWith("/")) rel = rel.substring(1);
+            Uri docUri = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", "primary:" + rel);
+            Intent i = new Intent(Intent.ACTION_VIEW, docUri);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return i;
+        } catch (Exception e) {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.parse("file://" + folderPath), "resource/folder");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return i;
+        }
+    }
+
+    private void uninstallApp(SearchItem item) {
+        if (item == null || item.appPackage == null) return;
+        sAppIndex = null;
+        sQueryCache.evictAll();
+        Intent del = new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + item.appPackage));
+        del.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(del);
+    }
+
+    private void editContact(SearchItem item) {
+        if (item == null || item.contactUri == null) return;
+        try {
+            Intent edit = new Intent(Intent.ACTION_EDIT, item.contactUri);
+            edit.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(edit);
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot edit contact", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmAndDelete(SearchItem item) {
+        if (item == null || (item.filePath == null && item.mediaUri == null)) return;
+        String kind = item.isDirectory ? "folder" : "file";
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + kind + "?")
+                .setMessage(item.title)
+                .setPositiveButton("Delete", (d, w) -> performDelete(item))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void performDelete(SearchItem item) {
+        IO_EXECUTOR.execute(() -> {
+            boolean deleted = false;
+            if (item.filePath != null) {
+                File f = new File(item.filePath);
+                deleted = item.isDirectory ? deleteRecursively(f) : f.delete();
+            }
+            if (item.mediaUri != null) {
+                try {
+                    int rows = getContentResolver().delete(item.mediaUri, null, null);
+                    if (rows > 0) deleted = true;
+                } catch (Exception ignored) {
+                }
+            }
+            final boolean ok = deleted;
+            mainHandler.post(() -> {
+                if (ok) {
+                    displayedResults.remove(item);
+                    fileResults.remove(item);
+                    sQueryCache.evictAll();
+                    adapter.notifyDataSetChanged();
+                    Toast.makeText(this, "Deleted " + item.title, Toast.LENGTH_SHORT).show();
+                } else {
+                    Toast.makeText(this, "Failed to delete (grant All Files access)", Toast.LENGTH_SHORT).show();
+                }
+            });
+        });
+    }
+
+    private static boolean deleteRecursively(File f) {
+        if (f == null || !f.exists()) return false;
+        if (f.isDirectory()) {
+            File[] children = f.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursively(child);
+                }
+            }
+        }
+        return f.delete();
+    }
+
     private void executeDeviceAction(int actionId) {
-        cancelAutoLaunchTimer();
         try {
             AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
             switch (actionId) {
@@ -1602,64 +1667,6 @@ public class SpotlightActivity extends Activity {
             }
         } catch (Exception e) {
             Toast.makeText(this, "Action unavailable", Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    private String getAppSubtitle(String pkg) {
-        int mode = getSavedAppMode(pkg);
-        if (mode == MODE_FLOATING) return "Application · Last: Floating";
-        if (mode == MODE_SPLIT) return "Application · Last: Split Screen";
-        return "Application";
-    }
-
-    private int getSavedAppMode(String pkg) {
-        if (pkg == null || sAppModes == null) return MODE_NORMAL;
-        Integer m = sAppModes.get(pkg);
-        return m != null ? m : MODE_NORMAL;
-    }
-
-    private void recordAppMode(String pkg, int mode) {
-        if (pkg == null) return;
-        Map<String, Integer> map = (sAppModes != null) ? new HashMap<>(sAppModes) : loadCountMapStatic(this, KEY_APP_MODES);
-        map.put(pkg, mode);
-        sAppModes = map;
-        saveCountMap(KEY_APP_MODES, map);
-        sQueryCache.evictAll();
-    }
-
-    private void scheduleAutoLaunchIfSaved() {
-        cancelAutoLaunchTimer();
-        if (isListening || isClosing || displayedResults.isEmpty()) return;
-        final SearchItem top = displayedResults.get(0);
-        if (!"App".equals(top.badge) || top.appPackage == null) return;
-        final int savedMode = getSavedAppMode(top.appPackage);
-        if (savedMode == MODE_NORMAL) return;
-
-        autoLaunchSecondsLeft = 3;
-        final String modeLabel = (savedMode == MODE_FLOATING) ? "Floating" : "Split";
-        autoLaunchRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (isClosing || isListening || displayedResults.isEmpty() || displayedResults.get(0) != top) {
-                    return;
-                }
-                if (autoLaunchSecondsLeft <= 0) {
-                    launchAppWithMode(top, savedMode);
-                    return;
-                }
-                top.subtitle = "Auto-opening in " + modeLabel + " (" + autoLaunchSecondsLeft + "s)…";
-                adapter.notifyDataSetChanged();
-                autoLaunchSecondsLeft--;
-                mainHandler.postDelayed(this, 1000);
-            }
-        };
-        mainHandler.postDelayed(autoLaunchRunnable, 900);
-    }
-
-    private void cancelAutoLaunchTimer() {
-        if (autoLaunchRunnable != null) {
-            mainHandler.removeCallbacks(autoLaunchRunnable);
-            autoLaunchRunnable = null;
         }
     }
 
@@ -2049,19 +2056,26 @@ public class SpotlightActivity extends Activity {
             ((TextView) v.findViewById(R.id.item_subtitle)).setText(item.subtitle);
             ((TextView) v.findViewById(R.id.item_badge)).setText(item.badge);
 
-            ImageView btnFloating = v.findViewById(R.id.btn_floating);
-            ImageView btnSplit = v.findViewById(R.id.btn_split);
-            boolean showAppModes = "App".equals(item.badge) && item.supportsMultiWindow;
-            if (showAppModes) {
-                btnFloating.setVisibility(View.VISIBLE);
-                btnSplit.setVisibility(View.VISIBLE);
-                btnFloating.setOnClickListener(view -> launchAppWithMode(item, MODE_FLOATING));
-                btnSplit.setOnClickListener(view -> launchAppWithMode(item, MODE_SPLIT));
+            ImageView btnRowAction = v.findViewById(R.id.btn_row_action);
+            if ("App".equals(item.badge) && item.canUninstall && item.appPackage != null) {
+                btnRowAction.setVisibility(View.VISIBLE);
+                btnRowAction.setImageResource(R.drawable.ic_uninstall);
+                btnRowAction.setContentDescription("Uninstall " + item.title);
+                btnRowAction.setOnClickListener(view -> uninstallApp(item));
+            } else if (("File".equals(item.badge) || "Recent".equals(item.badge) || "Folder".equals(item.badge))
+                    && (item.filePath != null || item.mediaUri != null)) {
+                btnRowAction.setVisibility(View.VISIBLE);
+                btnRowAction.setImageResource(R.drawable.ic_delete);
+                btnRowAction.setContentDescription("Delete " + item.title);
+                btnRowAction.setOnClickListener(view -> confirmAndDelete(item));
+            } else if ("Contact".equals(item.badge) && item.contactUri != null) {
+                btnRowAction.setVisibility(View.VISIBLE);
+                btnRowAction.setImageResource(R.drawable.ic_edit);
+                btnRowAction.setContentDescription("Edit " + item.title);
+                btnRowAction.setOnClickListener(view -> editContact(item));
             } else {
-                btnFloating.setVisibility(View.GONE);
-                btnSplit.setVisibility(View.GONE);
-                btnFloating.setOnClickListener(null);
-                btnSplit.setOnClickListener(null);
+                btnRowAction.setVisibility(View.GONE);
+                btnRowAction.setOnClickListener(null);
             }
 
             v.setOnClickListener(view -> {

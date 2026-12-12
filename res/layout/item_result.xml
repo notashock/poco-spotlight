@@ -46,27 +46,14 @@
     </LinearLayout>
 
     <ImageView
-        android:id="@+id/btn_floating"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:id="@+id/btn_row_action"
+        android:layout_width="34dp"
+        android:layout_height="34dp"
         android:layout_marginStart="4dp"
-        android:contentDescription="Open in floating window"
+        android:contentDescription="Item action"
         android:focusable="false"
         android:focusableInTouchMode="false"
-        android:padding="6dp"
-        android:src="@drawable/ic_floating_window"
-        android:visibility="gone" />
-
-    <ImageView
-        android:id="@+id/btn_split"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:layout_marginStart="2dp"
-        android:contentDescription="Open in split screen"
-        android:focusable="false"
-        android:focusableInTouchMode="false"
-        android:padding="6dp"
-        android:src="@drawable/ic_split_screen"
+        android:padding="7dp"
         android:visibility="gone" />
 
     <TextView

@@ -3,182 +3,188 @@
     android:id="@+id/spotlight_backdrop"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:gravity="bottom"
     android:orientation="vertical"
     android:paddingStart="14dp"
-    android:paddingTop="0dp"
+    android:paddingTop="32dp"
     android:paddingEnd="14dp"
-    android:paddingBottom="16dp">
+    android:paddingBottom="10dp">
 
     <LinearLayout
         android:id="@+id/spotlight_panel"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="bottom"
         android:orientation="vertical">
 
-    <!-- Top Search Bar (morphs in-place over the widget) -->
-    <LinearLayout
-        android:id="@+id/search_bar_pill"
-        android:layout_width="match_parent"
-        android:layout_height="56dp"
-        android:background="@drawable/bg_card_espresso"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingEnd="12dp">
-
-        <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
-            android:contentDescription="@null"
-            android:src="@drawable/ic_search" />
-
-        <EditText
-            android:id="@+id/search_input"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:background="@null"
-            android:fontFamily="sans-serif-medium"
-            android:hint="Search iPhone-style: apps, settings, contacts..."
-            android:imeOptions="actionSearch"
-            android:inputType="text"
-            android:maxLines="1"
-            android:singleLine="true"
-            android:textColor="#F5EDE4"
-            android:textColorHint="#88CBBBA8"
-            android:textSize="16sp" />
-
-        <TextView
-            android:id="@+id/btn_clear"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:gravity="center"
-            android:text="✕"
-            android:textColor="#CBBBA8"
-            android:textSize="14sp"
-            android:visibility="gone" />
-
-        <ImageView
-            android:id="@+id/btn_mic"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_marginStart="4dp"
-            android:contentDescription="Voice search"
-            android:padding="6dp"
-            android:src="@drawable/ic_mic" />
-
-        <TextView
-            android:id="@+id/btn_cancel"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:fontFamily="sans-serif-medium"
-            android:padding="6dp"
-            android:text="Cancel"
-            android:textColor="#E8DDD3"
-            android:textSize="14sp" />
-    </LinearLayout>
-
-    <!-- Optional Permissions Prompts -->
-    <TextView
-        android:id="@+id/contacts_perm_banner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:background="@drawable/bg_card_espresso"
-        android:fontFamily="sans-serif"
-        android:paddingStart="16dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="10dp"
-        android:text="Tap to allow Contacts permission to search contacts"
-        android:textColor="#CBBBA8"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/files_perm_banner"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:background="@drawable/bg_card_espresso"
-        android:fontFamily="sans-serif"
-        android:paddingStart="16dp"
-        android:paddingTop="10dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="10dp"
-        android:text="Tap to allow All Files access to search storage files"
-        android:textColor="#CBBBA8"
-        android:textSize="12sp"
-        android:visibility="gone" />
-
-    <!-- On-Device Results List -->
-    <ListView
-        android:id="@+id/results_list"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_card_espresso"
-        android:divider="#22E8DDD3"
-        android:dividerHeight="1dp"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:visibility="gone" />
-
-    <!-- Empty State: No On-Device Match -> Navigate to Google -->
-    <LinearLayout
-        android:id="@+id/google_fallback_card"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_card_espresso"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="16dp"
-        android:visibility="gone">
-
-        <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:contentDescription="@null"
-            android:src="@drawable/ic_web" />
-
+        <!-- Empty / Fetching State above Search Bar -->
         <LinearLayout
-            android:layout_width="0dp"
+            android:id="@+id/google_fallback_card"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="14dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/bg_card_espresso"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_web" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/google_fallback_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Not found on device"
+                    android:textColor="#F5EDE4"
+                    android:textSize="15sp" />
+
+                <TextView
+                    android:id="@+id/google_fallback_subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="sans-serif"
+                    android:text="Tap to search Google"
+                    android:textColor="#CBBBA8"
+                    android:textSize="13sp" />
+            </LinearLayout>
 
             <TextView
-                android:id="@+id/google_fallback_title"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:text="Not found on device"
-                android:textColor="#F5EDE4"
-                android:textSize="15sp" />
-
-            <TextView
-                android:id="@+id/google_fallback_subtitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:fontFamily="sans-serif"
-                android:text="Tap to search Google"
-                android:textColor="#CBBBA8"
-                android:textSize="13sp" />
+                android:fontFamily="sans-serif-black"
+                android:text="Google →"
+                android:textColor="#F2EAE1"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
+        <!-- On-Device Results List (Bottom-to-Top starting right above Search Bar) -->
+        <ListView
+            android:id="@+id/results_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginBottom="10dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_card_espresso"
+            android:divider="#22E8DDD3"
+            android:dividerHeight="1dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:stackFromBottom="true"
+            android:transcriptMode="alwaysScroll"
+            android:visibility="gone" />
+
+        <!-- Optional Permissions Prompts -->
         <TextView
-            android:layout_width="wrap_content"
+            android:id="@+id/contacts_perm_banner"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="sans-serif-black"
-            android:text="Google →"
-            android:textColor="#F2EAE1"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-    </LinearLayout>
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_card_espresso"
+            android:fontFamily="sans-serif"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:text="Tap to allow Contacts permission to search contacts"
+            android:textColor="#CBBBA8"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/files_perm_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_card_espresso"
+            android:fontFamily="sans-serif"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:text="Tap to allow All Files access to search storage files"
+            android:textColor="#CBBBA8"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <!-- Search Bar anchored directly above Keyboard -->
+        <LinearLayout
+            android:id="@+id/search_bar_pill"
+            android:layout_width="match_parent"
+            android:layout_height="54dp"
+            android:background="@drawable/bg_card_espresso"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingEnd="12dp">
+
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_search" />
+
+            <EditText
+                android:id="@+id/search_input"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:background="@null"
+                android:fontFamily="sans-serif-medium"
+                android:hint="Search iPhone-style: apps, settings, contacts..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textColor="#F5EDE4"
+                android:textColorHint="#88CBBBA8"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/btn_clear"
+                android:layout_width="28dp"
+                android:layout_height="28dp"
+                android:gravity="center"
+                android:text="✕"
+                android:textColor="#CBBBA8"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <ImageView
+                android:id="@+id/btn_mic"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="4dp"
+                android:contentDescription="Voice search"
+                android:padding="6dp"
+                android:src="@drawable/ic_mic" />
+
+            <TextView
+                android:id="@+id/btn_cancel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:fontFamily="sans-serif-medium"
+                android:padding="6dp"
+                android:text="Cancel"
+                android:textColor="#E8DDD3"
+                android:textSize="14sp" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>
