@@ -131,14 +131,20 @@ public class SpotlightActivity extends Activity {
         final String packageName;
         final Intent launchIntent;
         final boolean canUninstall;
+        final String searchUrlTemplate;
 
         AppEntry(String title, String packageName, Intent launchIntent, boolean canUninstall) {
+            this(title, packageName, launchIntent, canUninstall, null);
+        }
+
+        AppEntry(String title, String packageName, Intent launchIntent, boolean canUninstall, String searchUrlTemplate) {
             this.title = title;
             this.titleLower = title.toLowerCase(Locale.ROOT);
             this.initials = extractInitials(this.titleLower);
             this.packageName = packageName;
             this.launchIntent = launchIntent;
             this.canUninstall = canUninstall;
+            this.searchUrlTemplate = searchUrlTemplate;
         }
     }
 
@@ -693,15 +699,50 @@ public class SpotlightActivity extends Activity {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             list.add(new AppEntry(label, pkg, i, false));
         }
+
+        // Also include installed shopping apps that use deep-link search URLs instead of ACTION_SEARCH
+        String[][] shoppingTargets = new String[][]{
+                {"in.amazon.mShop.android.shopping", "https://www.amazon.in/s?k=%s"},
+                {"com.amazon.mShop.android.shopping", "https://www.amazon.com/s?k=%s"},
+                {"com.flipkart.android", "https://www.flipkart.com/search?q=%s"},
+                {"com.myntra.android", "https://www.myntra.com/%s"},
+                {"com.ril.ajio", "https://www.ajio.com/search/?text=%s"},
+                {"com.fsn.nds", "https://www.nykaa.com/search/result/?q=%s"},
+                {"com.grofers.customerapp", "https://blinkit.com/s/?q=%s"},
+                {"com.zeptoconsumerapp", "https://www.zeptonow.com/search?query=%s"},
+                {"com.jpl.jiomart", "https://www.jiomart.com/search/%s"},
+                {"in.swiggy.android", "https://www.swiggy.com/search?query=%s"},
+                {"com.application.zomato", "https://www.zomato.com/search?q=%s"},
+                {"com.tatacliq", "https://www.tatacliq.com/search/?searchCategory=all&text=%s"}
+        };
+        for (String[] target : shoppingTargets) {
+            String pkg = target[0];
+            String urlTemplate = target[1];
+            if (seenPkgs.contains(pkg)) continue;
+            if (pm.getLaunchIntentForPackage(pkg) == null) continue;
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                String label = pm.getApplicationLabel(ai).toString();
+                if (!label.isEmpty()) {
+                    seenPkgs.add(pkg);
+                    list.add(new AppEntry(label, pkg, null, false, urlTemplate));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
         list.sort((a, b) -> Integer.compare(searchablePriority(a.packageName), searchablePriority(b.packageName)));
         return list;
     }
 
     private static int searchablePriority(String pkg) {
         if (pkg.contains("youtube.music") || pkg.contains("apple.android.music") || pkg.contains("spotify")) return 0;
-        if (pkg.contains("youtube") || pkg.contains("netflix") || pkg.contains("avod")) return 1;
-        if (pkg.equals("com.android.vending") || pkg.contains("amazon") || pkg.contains("flipkart")
-                || pkg.contains("meesho") || pkg.contains("bigbasket") || pkg.contains("myntra")) return 2;
+        if (pkg.contains("amazon") || pkg.contains("flipkart") || pkg.contains("meesho")
+                || pkg.contains("myntra") || pkg.contains("bigbasket") || pkg.contains("grofers")
+                || pkg.contains("zepto") || pkg.contains("ajio") || pkg.contains("fsn.nds")
+                || pkg.contains("jiomart") || pkg.contains("swiggy") || pkg.contains("zomato")
+                || pkg.contains("tatacliq") || pkg.contains("youtube")) return 1;
+        if (pkg.equals("com.android.vending") || pkg.contains("netflix") || pkg.contains("avod")) return 2;
         if (pkg.contains("reddit") || pkg.contains("linkedin") || pkg.contains("docs")) return 3;
         return 10;
     }
@@ -1262,13 +1303,20 @@ public class SpotlightActivity extends Activity {
                     inApp.subtitle = "Search inside " + app.title;
                     inApp.badge = "In-App";
                     inApp.appPackage = app.packageName;
-                    inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
+                    if (app.searchUrlTemplate != null) {
+                        inApp.intent = new Intent(Intent.ACTION_VIEW,
+                                Uri.parse(app.searchUrlTemplate.replace("%s", Uri.encode(query))));
+                        inApp.intent.setPackage(app.packageName);
+                        inApp.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    } else {
+                        inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
+                    }
                     int learned = getLearnedBoost(qLower, app.titleLower, "In-App");
                     inApp.score = computeRankScore(searchablePriority(app.packageName) * 2, 700, learned);
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
-                int limit = Math.min(4, inAppScored.size());
+                int limit = Math.min(6, inAppScored.size());
                 for (int i = 0; i < limit; i++) {
                     displayedResults.add(inAppScored.get(i));
                 }
