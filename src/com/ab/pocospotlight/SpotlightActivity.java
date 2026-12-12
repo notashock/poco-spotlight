@@ -712,6 +712,7 @@ public class SpotlightActivity extends Activity {
                 {"com.zeptoconsumerapp", "https://www.zeptonow.com/search?query=%s"},
                 {"com.jpl.jiomart", "https://www.jiomart.com/search/%s"},
                 {"in.swiggy.android", "https://www.swiggy.com/search?query=%s"},
+                {"in.swiggy.android.instamart", "https://www.swiggy.com/instamart"},
                 {"com.application.zomato", "https://www.zomato.com/search?q=%s"},
                 {"com.tatacliq", "https://www.tatacliq.com/search/?searchCategory=all&text=%s"}
         };
@@ -1298,6 +1299,8 @@ public class SpotlightActivity extends Activity {
                 List<SearchItem> inAppScored = new ArrayList<>();
                 String qLower = query.toLowerCase(Locale.ROOT);
                 for (AppEntry app : searchable) {
+                    int prio = searchablePriority(app.packageName);
+                    if (prio > 3) continue;
                     SearchItem inApp = new SearchItem();
                     inApp.title = "Search in " + app.title + " for \"" + query + "\"";
                     inApp.subtitle = "Search inside " + app.title;
@@ -1312,11 +1315,11 @@ public class SpotlightActivity extends Activity {
                         inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
                     }
                     int learned = getLearnedBoost(qLower, app.titleLower, "In-App");
-                    inApp.score = computeRankScore(searchablePriority(app.packageName) * 2, 700, learned);
+                    inApp.score = computeRankScore(prio * 2, 700, learned);
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
-                int limit = Math.min(6, inAppScored.size());
+                int limit = Math.min(12, inAppScored.size());
                 for (int i = 0; i < limit; i++) {
                     displayedResults.add(inAppScored.get(i));
                 }
