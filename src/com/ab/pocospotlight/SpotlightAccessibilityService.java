@@ -1,16 +1,58 @@
 package com.ab.pocospotlight;
 
+import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
+import android.content.ContentResolver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
+import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 
 public class SpotlightAccessibilityService extends AccessibilityService {
 
+    private static final String PREFS_NAME = "spotlight_prefs";
+    private static final String KEY_PAYZAPP_GUARD = "payzapp_pixelboard_guard";
+    private static final String KEY_SAVED_DEFAULT_IME = "saved_default_ime";
+    private static final String KEY_SAVED_ENABLED_IMES = "saved_enabled_imes";
+    private static final String KEY_GUARD_SWAPPED = "guard_swapped_active";
+
+    private static final String PAYZAPP_PKG = "com.hdfcbank.payzapp";
+    private static final String PIXELBOARD_PKG_PREFIX = "com.akshaykadam.pixelboard/";
+    private static final String FALLBACK_GBOARD_IME =
+            "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+
     private static volatile SpotlightAccessibilityService sInstance = null;
+    private static volatile boolean sGuardEnabled = false;
+    private boolean isPayZappActive = false;
 
     public static boolean isEnabled() {
         return sInstance != null;
+    }
+
+    public static boolean isPayZappGuardEnabled(Context ctx) {
+        return ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_PAYZAPP_GUARD, false);
+    }
+
+    public static boolean togglePayZappGuard(Context ctx) {
+        boolean next = !isPayZappGuardEnabled(ctx);
+        ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_PAYZAPP_GUARD, next)
+                .apply();
+        sGuardEnabled = next;
+        SpotlightAccessibilityService svc = sInstance;
+        if (!next && svc != null) {
+            svc.restorePixelboardIfNeeded();
+        }
+        return next;
+    }
+
+    public static boolean hasWriteSecureSettings(Context ctx) {
+        return ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     public static boolean takeScreenshot() {
@@ -51,16 +93,102 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        sGuardEnabled = isPayZappGuardEnabled(this);
+        restorePixelboardIfNeeded();
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
+        restorePixelboardIfNeeded();
         sInstance = null;
         return super.onUnbind(intent);
     }
 
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) {}
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (!sGuardEnabled || event == null) return;
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        CharSequence pkgCs = event.getPackageName();
+        if (pkgCs == null) return;
+        String pkg = pkgCs.toString();
+
+        // Ignore transient IME/system/overlay windows so switching keyboards doesn't flicker state
+        if ("com.google.android.inputmethod.latin".equals(pkg)
+                || "com.akshaykadam.pixelboard".equals(pkg)
+                || "com.android.systemui".equals(pkg)
+                || "android".equals(pkg)
+                || getPackageName().equals(pkg)) {
+            return;
+        }
+
+        if (PAYZAPP_PKG.equals(pkg)) {
+            if (!isPayZappActive) {
+                isPayZappActive = true;
+                disablePixelboardTemporarily();
+            }
+        } else if (isPayZappActive) {
+            isPayZappActive = false;
+            restorePixelboardIfNeeded();
+        }
+    }
+
+    private void disablePixelboardTemporarily() {
+        if (!hasWriteSecureSettings(this)) return;
+        try {
+            ContentResolver cr = getContentResolver();
+            String currentDefault = Settings.Secure.getString(cr, Settings.Secure.DEFAULT_INPUT_METHOD);
+            String currentEnabled = Settings.Secure.getString(cr, Settings.Secure.ENABLED_INPUT_METHODS);
+            if (currentEnabled == null) currentEnabled = "";
+
+            boolean hasPixelboardDefault = currentDefault != null && currentDefault.startsWith(PIXELBOARD_PKG_PREFIX);
+            boolean hasPixelboardEnabled = currentEnabled.contains(PIXELBOARD_PKG_PREFIX);
+            if (!hasPixelboardDefault && !hasPixelboardEnabled) return;
+
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putString(KEY_SAVED_DEFAULT_IME, currentDefault != null ? currentDefault : "")
+                    .putString(KEY_SAVED_ENABLED_IMES, currentEnabled)
+                    .putBoolean(KEY_GUARD_SWAPPED, true)
+                    .apply();
+
+            StringBuilder filtered = new StringBuilder();
+            String fallbackIme = null;
+            for (String entry : currentEnabled.split(":")) {
+                if (entry.isEmpty() || entry.startsWith(PIXELBOARD_PKG_PREFIX)) continue;
+                if (filtered.length() > 0) filtered.append(':');
+                filtered.append(entry);
+                if (fallbackIme == null && entry.contains("inputmethod.latin")) {
+                    int semi = entry.indexOf(';');
+                    fallbackIme = (semi > 0) ? entry.substring(0, semi) : entry;
+                }
+            }
+            if (fallbackIme == null) fallbackIme = FALLBACK_GBOARD_IME;
+            if (filtered.length() == 0) filtered.append(fallbackIme);
+
+            Settings.Secure.putString(cr, Settings.Secure.DEFAULT_INPUT_METHOD, fallbackIme);
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_INPUT_METHODS, filtered.toString());
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void restorePixelboardIfNeeded() {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.getBoolean(KEY_GUARD_SWAPPED, false)) return;
+        isPayZappActive = false;
+        if (!hasWriteSecureSettings(this)) return;
+        try {
+            ContentResolver cr = getContentResolver();
+            String savedEnabled = prefs.getString(KEY_SAVED_ENABLED_IMES, "");
+            String savedDefault = prefs.getString(KEY_SAVED_DEFAULT_IME, "");
+            if (!savedEnabled.isEmpty()) {
+                Settings.Secure.putString(cr, Settings.Secure.ENABLED_INPUT_METHODS, savedEnabled);
+            }
+            if (!savedDefault.isEmpty()) {
+                Settings.Secure.putString(cr, Settings.Secure.DEFAULT_INPUT_METHOD, savedDefault);
+            }
+            prefs.edit().putBoolean(KEY_GUARD_SWAPPED, false).apply();
+        } catch (Exception ignored) {
+        }
+    }
 
     @Override
     public void onInterrupt() {}

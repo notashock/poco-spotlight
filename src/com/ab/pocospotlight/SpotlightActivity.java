@@ -818,9 +818,10 @@ public class SpotlightActivity extends Activity {
     private static final int ACT_MEDIA_PAUSE = 12;
     private static final int ACT_MEDIA_NEXT = 13;
     private static final int ACT_MEDIA_PREV = 14;
+    private static final int ACT_PAYZAPP_GUARD = 15;
 
     private static List<ActionEntry> buildActionIndexStatic() {
-        List<ActionEntry> list = new ArrayList<>(14);
+        List<ActionEntry> list = new ArrayList<>(15);
         list.add(new ActionEntry("Volume Up", "Increase media volume", ACT_VOL_UP));
         list.add(new ActionEntry("Volume Down", "Decrease media volume", ACT_VOL_DOWN));
         list.add(new ActionEntry("Mute Volume", "Mute media audio", ACT_MUTE));
@@ -835,6 +836,7 @@ public class SpotlightActivity extends Activity {
         list.add(new ActionEntry("Pause Song", "Pause current music playback", ACT_MEDIA_PAUSE));
         list.add(new ActionEntry("Next Song", "Skip to next track", ACT_MEDIA_NEXT));
         list.add(new ActionEntry("Previous Song", "Go back to previous track", ACT_MEDIA_PREV));
+        list.add(new ActionEntry("PayZapp Pixelboard Guard", "Auto-disable Pixelboard in PayZapp (toggle)", ACT_PAYZAPP_GUARD));
         return list;
     }
 
@@ -2084,6 +2086,17 @@ public class SpotlightActivity extends Activity {
                     return;
                 case ACT_MEDIA_PREV:
                     dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous track");
+                    return;
+                case ACT_PAYZAPP_GUARD:
+                    boolean nowOn = SpotlightAccessibilityService.togglePayZappGuard(this);
+                    if (nowOn && !SpotlightAccessibilityService.isEnabled()) {
+                        Toast.makeText(this, "Guard ON — Enable Spotlight Accessibility Service", Toast.LENGTH_LONG).show();
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    } else if (nowOn && !SpotlightAccessibilityService.hasWriteSecureSettings(this)) {
+                        Toast.makeText(this, "Guard ON — Grant WRITE_SECURE_SETTINGS via ADB", Toast.LENGTH_LONG).show();
+                    } else {
+                        Toast.makeText(this, nowOn ? "PayZapp Pixelboard Guard: ON" : "PayZapp Pixelboard Guard: OFF", Toast.LENGTH_SHORT).show();
+                    }
                     return;
             }
         } catch (Exception e) {
