@@ -832,10 +832,12 @@ public class SpotlightActivity extends Activity {
             return list;
         }
         ContentResolver cr = ctx.getContentResolver();
-        Map<String, String> phonesByName = new java.util.LinkedHashMap<>();
+        Map<Long, String> namesByContactId = new java.util.LinkedHashMap<>();
+        Map<Long, String> phoneByContactId = new HashMap<>();
         try (Cursor c = cr.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 new String[]{
+                        ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
                         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                         ContactsContract.CommonDataKinds.Phone.NUMBER
                 },
@@ -843,22 +845,30 @@ public class SpotlightActivity extends Activity {
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
             if (c != null) {
                 while (c.moveToNext()) {
-                    String name = c.getString(0);
-                    String phone = c.getString(1);
-                    if (name != null && !name.isEmpty() && phone != null && !phone.isEmpty()) {
-                        phonesByName.putIfAbsent(name.trim(), phone.trim());
+                    long contactId = c.getLong(0);
+                    String name = c.getString(1);
+                    String phone = c.getString(2);
+                    if (name != null && !name.isEmpty()) {
+                        namesByContactId.putIfAbsent(contactId, name.trim());
+                    }
+                    if (phone != null && !phone.isEmpty()) {
+                        phoneByContactId.putIfAbsent(contactId, phone.trim());
                     }
                 }
             }
         } catch (Exception ignored) {
         }
 
-        Map<String, Long> waByName = new HashMap<>();
+        // Match WhatsApp profile rows by CONTACT_ID so multi-number contacts pick the actual WhatsApp account(s)
+        Map<Long, List<long[]>> waRowsByContactId = new HashMap<>();
+        Map<Long, List<String>> waPhonesByContactId = new HashMap<>();
         try (Cursor c = cr.query(
                 ContactsContract.Data.CONTENT_URI,
                 new String[]{
                         ContactsContract.Data._ID,
-                        ContactsContract.Data.DISPLAY_NAME
+                        ContactsContract.Data.CONTACT_ID,
+                        ContactsContract.Data.DISPLAY_NAME,
+                        ContactsContract.Data.DATA1
                 },
                 ContactsContract.Data.MIMETYPE + " = ?",
                 new String[]{"vnd.android.cursor.item/vnd.whatsapp.profile"},
@@ -866,21 +876,40 @@ public class SpotlightActivity extends Activity {
             if (c != null) {
                 while (c.moveToNext()) {
                     long dataId = c.getLong(0);
-                    String name = c.getString(1);
+                    long contactId = c.getLong(1);
+                    String name = c.getString(2);
+                    String data1 = c.getString(3);
                     if (name != null && !name.isEmpty()) {
-                        waByName.putIfAbsent(name.trim(), dataId);
+                        namesByContactId.putIfAbsent(contactId, name.trim());
                     }
+                    waRowsByContactId.computeIfAbsent(contactId, k -> new ArrayList<>()).add(new long[]{dataId});
+                    String waNum = "";
+                    if (data1 != null) {
+                        int at = data1.indexOf('@');
+                        waNum = (at > 0) ? data1.substring(0, at) : data1;
+                    }
+                    waPhonesByContactId.computeIfAbsent(contactId, k -> new ArrayList<>()).add(waNum);
                 }
             }
         } catch (Exception ignored) {
         }
 
-        Set<String> allNames = new java.util.LinkedHashSet<>(phonesByName.keySet());
-        allNames.addAll(waByName.keySet());
-        for (String name : allNames) {
-            String phone = phonesByName.get(name);
-            long waId = waByName.containsKey(name) ? waByName.get(name) : -1L;
-            list.add(new ChatContactEntry(name, phone, waId));
+        for (Map.Entry<Long, String> entry : namesByContactId.entrySet()) {
+            long contactId = entry.getKey();
+            String name = entry.getValue();
+            String fallbackPhone = phoneByContactId.get(contactId);
+            List<long[]> waIds = waRowsByContactId.get(contactId);
+            List<String> waPhones = waPhonesByContactId.get(contactId);
+            if (waIds != null && !waIds.isEmpty()) {
+                for (int i = 0; i < waIds.size(); i++) {
+                    long waId = waIds.get(i)[0];
+                    String waPhone = (waPhones != null && i < waPhones.size() && !waPhones.get(i).isEmpty())
+                            ? waPhones.get(i) : fallbackPhone;
+                    list.add(new ChatContactEntry(name, waPhone, waId));
+                }
+            } else {
+                list.add(new ChatContactEntry(name, fallbackPhone, -1L));
+            }
         }
         return list;
     }
@@ -2503,11 +2532,15 @@ public class SpotlightActivity extends Activity {
             Intent chatIntent = null;
             if ("WhatsApp".equals(targetApp)) {
                 if (c.whatsappDataId > 0) {
-                    chatIntent = new Intent(Intent.ACTION_VIEW,
-                            ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, c.whatsappDataId));
+                    Uri waUri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, c.whatsappDataId);
+                    chatIntent = new Intent(Intent.ACTION_VIEW);
+                    chatIntent.setDataAndType(waUri, "vnd.android.cursor.item/vnd.whatsapp.profile");
                     chatIntent.setPackage("com.whatsapp");
                 } else if (c.phone != null) {
-                    String digits = c.phone.replaceAll("[^0-9+]", "");
+                    String digits = c.phone.replaceAll("[^0-9]", "");
+                    if (digits.length() == 10) {
+                        digits = "91" + digits;
+                    }
                     if (!digits.isEmpty()) {
                         chatIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + digits));
                         chatIntent.setPackage("com.whatsapp");
@@ -2528,7 +2561,9 @@ public class SpotlightActivity extends Activity {
 
             SearchItem item = new SearchItem();
             item.title = c.displayName + " in " + targetApp;
-            item.subtitle = "Open " + targetApp + " conversation";
+            item.subtitle = ("WhatsApp".equals(targetApp) && c.phone != null && !c.phone.isEmpty())
+                    ? "Open WhatsApp chat • " + c.phone
+                    : "Open " + targetApp + " conversation";
             item.badge = "Chat";
             item.appPackage = targetPkg;
             item.intent = chatIntent;
