@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Magnifying glass centered inside the 66dp adaptive-icon safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M49,64 A15,15 0 1,1 49,34 A15,15 0 1,1 49,64 Z M60,60 L73,73"
+        android:strokeColor="#F5EDE4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.8" />
+    <!-- Warm gold center dot -->
+    <path
+        android:fillColor="#E5A96D"
+        android:pathData="M49,49 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+</vector>
