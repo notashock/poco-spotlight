@@ -77,6 +77,7 @@ public class SpotlightActivity extends Activity {
     private static final String KEY_RECENT_ITEMS = "recent_items";
     private static final String KEY_LEARNED_HITS = "learned_hits";
     private static final String KEY_LEARNED_ASSOC = "learned_assoc";
+    private static final String KEY_PREFERRED_CHAT = "preferred_chat_number";
     private static final int MAX_RECENT_FOLDERS = 10;
     private static final int MAX_RECENT_ITEMS = 15;
     private static final int MAX_LEARNED_ENTRIES = 100;
@@ -92,6 +93,7 @@ public class SpotlightActivity extends Activity {
     private static volatile List<RecentEntry> sRecentItems = null;
     private static volatile Map<String, Integer> sLearnedHits = null;
     private static volatile Map<String, Integer> sLearnedAssoc = null;
+    private static volatile Map<String, String> sPreferredChatNumber = null;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
     private static final String[][] NUM_PAIRS = new String[][]{
@@ -646,6 +648,7 @@ public class SpotlightActivity extends Activity {
             if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(ctx);
             if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
             if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
+            if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(ctx, KEY_PREFERRED_CHAT);
             if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
             if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
@@ -660,6 +663,7 @@ public class SpotlightActivity extends Activity {
         if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(this);
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
+        if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(this, KEY_PREFERRED_CHAT);
         if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
         if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null
                 || sMediaPlayApps == null || sChatContacts == null) {
@@ -833,7 +837,7 @@ public class SpotlightActivity extends Activity {
         }
         ContentResolver cr = ctx.getContentResolver();
         Map<Long, String> namesByContactId = new java.util.LinkedHashMap<>();
-        Map<Long, String> phoneByContactId = new HashMap<>();
+        Map<Long, List<String>> phonesByContactId = new HashMap<>();
         try (Cursor c = cr.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 new String[]{
@@ -851,17 +855,33 @@ public class SpotlightActivity extends Activity {
                     if (name != null && !name.isEmpty()) {
                         namesByContactId.putIfAbsent(contactId, name.trim());
                     }
-                    if (phone != null && !phone.isEmpty()) {
-                        phoneByContactId.putIfAbsent(contactId, phone.trim());
+                    if (phone != null && !phone.trim().isEmpty()) {
+                        String trimmedPhone = phone.trim();
+                        String norm = normalizePhoneTail(trimmedPhone);
+                        List<String> listForContact = phonesByContactId.computeIfAbsent(contactId, k -> new ArrayList<>());
+                        boolean dup = false;
+                        for (int i = 0; i < listForContact.size(); i++) {
+                            if (normalizePhoneTail(listForContact.get(i)).equals(norm)) {
+                                // Prefer the version with country code '+' if one has it
+                                if (trimmedPhone.startsWith("+") && !listForContact.get(i).startsWith("+")) {
+                                    listForContact.set(i, trimmedPhone);
+                                }
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (!dup) {
+                            listForContact.add(trimmedPhone);
+                        }
                     }
                 }
             }
         } catch (Exception ignored) {
         }
 
-        // Match WhatsApp profile rows by CONTACT_ID so multi-number contacts pick the actual WhatsApp account(s)
-        Map<Long, List<long[]>> waRowsByContactId = new HashMap<>();
-        Map<Long, List<String>> waPhonesByContactId = new HashMap<>();
+        // Match WhatsApp profile rows by CONTACT_ID and phone digits
+        Map<Long, Map<String, Long>> waDataByContactAndTail = new HashMap<>();
+        Map<Long, Map<String, String>> waNumByContactAndTail = new HashMap<>();
         try (Cursor c = cr.query(
                 ContactsContract.Data.CONTENT_URI,
                 new String[]{
@@ -882,13 +902,16 @@ public class SpotlightActivity extends Activity {
                     if (name != null && !name.isEmpty()) {
                         namesByContactId.putIfAbsent(contactId, name.trim());
                     }
-                    waRowsByContactId.computeIfAbsent(contactId, k -> new ArrayList<>()).add(new long[]{dataId});
                     String waNum = "";
                     if (data1 != null) {
                         int at = data1.indexOf('@');
                         waNum = (at > 0) ? data1.substring(0, at) : data1;
                     }
-                    waPhonesByContactId.computeIfAbsent(contactId, k -> new ArrayList<>()).add(waNum);
+                    String tail = normalizePhoneTail(waNum);
+                    if (!tail.isEmpty()) {
+                        waDataByContactAndTail.computeIfAbsent(contactId, k -> new HashMap<>()).putIfAbsent(tail, dataId);
+                        waNumByContactAndTail.computeIfAbsent(contactId, k -> new HashMap<>()).putIfAbsent(tail, waNum);
+                    }
                 }
             }
         } catch (Exception ignored) {
@@ -897,21 +920,34 @@ public class SpotlightActivity extends Activity {
         for (Map.Entry<Long, String> entry : namesByContactId.entrySet()) {
             long contactId = entry.getKey();
             String name = entry.getValue();
-            String fallbackPhone = phoneByContactId.get(contactId);
-            List<long[]> waIds = waRowsByContactId.get(contactId);
-            List<String> waPhones = waPhonesByContactId.get(contactId);
-            if (waIds != null && !waIds.isEmpty()) {
-                for (int i = 0; i < waIds.size(); i++) {
-                    long waId = waIds.get(i)[0];
-                    String waPhone = (waPhones != null && i < waPhones.size() && !waPhones.get(i).isEmpty())
-                            ? waPhones.get(i) : fallbackPhone;
-                    list.add(new ChatContactEntry(name, waPhone, waId));
+            List<String> phones = phonesByContactId.get(contactId);
+            Map<String, Long> waMap = waDataByContactAndTail.get(contactId);
+            Map<String, String> waNumMap = waNumByContactAndTail.get(contactId);
+            Set<String> emittedTails = new HashSet<>();
+            if (phones != null) {
+                for (String ph : phones) {
+                    String tail = normalizePhoneTail(ph);
+                    emittedTails.add(tail);
+                    long waId = (waMap != null && waMap.containsKey(tail)) ? waMap.get(tail) : -1L;
+                    list.add(new ChatContactEntry(name, ph, waId));
                 }
-            } else {
-                list.add(new ChatContactEntry(name, fallbackPhone, -1L));
+            }
+            if (waMap != null) {
+                for (Map.Entry<String, Long> we : waMap.entrySet()) {
+                    if (emittedTails.add(we.getKey())) {
+                        String waNum = (waNumMap != null) ? waNumMap.get(we.getKey()) : we.getKey();
+                        list.add(new ChatContactEntry(name, waNum, we.getValue()));
+                    }
+                }
             }
         }
         return list;
+    }
+
+    private static String normalizePhoneTail(String phone) {
+        if (phone == null) return "";
+        String d = phone.replaceAll("[^0-9]", "");
+        return d.length() > 10 ? d.substring(d.length() - 10) : d;
     }
 
     private static List<SettingEntry> buildSettingShortcutsStatic(PackageManager pm) {
@@ -2195,6 +2231,19 @@ public class SpotlightActivity extends Activity {
             int ah = hits.containsKey(appHitKey) ? hits.get(appHitKey) : 0;
             hits.put(appHitKey, Math.min(50, ah + 1));
         }
+        if ("Chat".equals(item.badge) && item.appPackage != null && item.folderKey != null && !item.folderKey.isEmpty()) {
+            int inIdx = item.title.toLowerCase(Locale.ROOT).lastIndexOf(" in ");
+            if (inIdx > 0) {
+                String personLower = item.title.substring(0, inIdx).trim().toLowerCase(Locale.ROOT);
+                String prefKey = item.appPackage + "|" + personLower;
+                Map<String, String> prefMap = (sPreferredChatNumber != null)
+                        ? new HashMap<>(sPreferredChatNumber)
+                        : loadStringMapStatic(this, KEY_PREFERRED_CHAT);
+                prefMap.put(prefKey, normalizePhoneTail(item.folderKey));
+                sPreferredChatNumber = prefMap;
+                saveStringMap(KEY_PREFERRED_CHAT, prefMap);
+            }
+        }
         trimCountMap(hits);
         sLearnedHits = hits;
         saveCountMap(KEY_LEARNED_HITS, hits);
@@ -2211,6 +2260,32 @@ public class SpotlightActivity extends Activity {
             saveCountMap(KEY_LEARNED_ASSOC, assoc);
             sQueryCache.evictAll();
         }
+    }
+
+    private static Map<String, String> loadStringMapStatic(Context ctx, String prefKey) {
+        Map<String, String> map = new HashMap<>();
+        String raw = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(prefKey, "");
+        if (!raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                int tab = line.lastIndexOf('\t');
+                if (tab > 0 && tab < line.length() - 1) {
+                    map.put(line.substring(0, tab), line.substring(tab + 1));
+                }
+            }
+        }
+        return map;
+    }
+
+    private void saveStringMap(String prefKey, Map<String, String> map) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(e.getKey()).append('\t').append(e.getValue());
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(prefKey, sb.toString())
+                .apply();
     }
 
     private static Map<String, Integer> loadCountMapStatic(Context ctx, String prefKey) {
@@ -2524,10 +2599,20 @@ public class SpotlightActivity extends Activity {
 
         String personLower = person.toLowerCase(Locale.ROOT);
         List<String> personVariants = expandNumberVariants(personLower);
+        Map<String, String> prefMap = sPreferredChatNumber;
         int added = 0;
         for (ChatContactEntry c : sChatContacts) {
             int s = scoreMatchVariants(c.displayNameLower, c.initials, personVariants);
             if (s < 0) continue;
+
+            // If user already picked a preferred number for this contact+app, discard non-selected numbers
+            if (prefMap != null && c.phone != null && !c.phone.isEmpty()) {
+                String learnedTail = prefMap.get(targetPkg + "|" + c.displayNameLower);
+                if (learnedTail != null && !learnedTail.isEmpty()
+                        && !learnedTail.equals(normalizePhoneTail(c.phone))) {
+                    continue;
+                }
+            }
 
             Intent chatIntent = null;
             if ("WhatsApp".equals(targetApp)) {
@@ -2563,15 +2648,18 @@ public class SpotlightActivity extends Activity {
             item.title = c.displayName + " in " + targetApp;
             item.subtitle = ("WhatsApp".equals(targetApp) && c.phone != null && !c.phone.isEmpty())
                     ? "Open WhatsApp chat • " + c.phone
-                    : "Open " + targetApp + " conversation";
+                    : (c.phone != null && !c.phone.isEmpty()
+                            ? "Open " + targetApp + " • " + c.phone
+                            : "Open " + targetApp + " conversation");
             item.badge = "Chat";
             item.appPackage = targetPkg;
+            item.folderKey = c.phone;
             item.intent = chatIntent;
             int learned = getLearnedBoost(qLower, c.displayNameLower, "Chat");
             item.score = computeRankScore(s, 50, learned);
             inMemoryResults.add(item);
             added++;
-            if (added >= 5) break;
+            if (added >= 8) break;
         }
     }
 
