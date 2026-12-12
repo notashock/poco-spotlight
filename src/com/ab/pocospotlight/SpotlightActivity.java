@@ -1705,7 +1705,10 @@ public class SpotlightActivity extends Activity {
                 nameOr.append(MediaStore.Files.FileColumns.DISPLAY_NAME).append(" LIKE ?");
                 selArgsList.add(buildLikePattern(qVariants.get(i)));
             }
-            nameOr.append(")");
+            nameOr.append(") AND (")
+                    .append(MediaStore.Files.FileColumns.RELATIVE_PATH).append(" IS NULL OR ")
+                    .append(MediaStore.Files.FileColumns.RELATIVE_PATH).append(" NOT LIKE ?)");
+            selArgsList.add("Android/%");
             String selection = nameOr.toString();
             String[] selArgs = selArgsList.toArray(new String[0]);
 
@@ -1734,6 +1737,7 @@ public class SpotlightActivity extends Activity {
                     String relPath = c.getString(3);
                     String filePath = c.getString(4);
                     if (name == null || name.isEmpty()) continue;
+                    if (isInsideAndroidFolder(relPath, filePath)) continue;
 
                     File localFile = (filePath != null && !filePath.isEmpty()) ? new File(filePath) : null;
                     boolean isDir = (localFile != null && localFile.isDirectory());
@@ -2068,6 +2072,22 @@ public class SpotlightActivity extends Activity {
         am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
         am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
         Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
+    }
+
+    private static boolean isInsideAndroidFolder(String relPath, String filePath) {
+        if (relPath != null) {
+            String r = relPath.toLowerCase(Locale.ROOT);
+            if (r.equals("android") || r.startsWith("android/")) {
+                return true;
+            }
+        }
+        if (filePath != null) {
+            String p = filePath.toLowerCase(Locale.ROOT);
+            if (p.contains("/android/") || p.endsWith("/android")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String normalizeFolderKey(String relPath, String filePath) {
