@@ -3,6 +3,7 @@ package com.ab.pocospotlight;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.SearchManager;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
@@ -82,6 +83,8 @@ public class SpotlightActivity extends Activity {
 
     // Lightweight static app, recent, self-learning & query-result caches
     private static volatile List<AppEntry> sAppIndex = null;
+    private static volatile List<AppEntry> sSearchableApps = null;
+    private static volatile List<AppEntry> sMediaPlayApps = null;
     private static volatile List<SettingEntry> sSettingIndex = null;
     private static volatile List<ActionEntry> sActionIndex = null;
     private static volatile List<String> sRecentFolders = null;
@@ -319,6 +322,7 @@ public class SpotlightActivity extends Activity {
         ensureIndexesLoaded();
         updatePermissionBanners();
         playFastPopIn();
+        onQueryChanged("");
         focusKeyboard();
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             mainHandler.post(this::startVoiceSearch);
@@ -622,6 +626,8 @@ public class SpotlightActivity extends Activity {
             if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
             if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
+            if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(ctx);
+            if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(ctx);
         });
     }
 
@@ -631,15 +637,75 @@ public class SpotlightActivity extends Activity {
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
         if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
-        if (sSettingIndex == null || sAppIndex == null) {
+        if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null || sMediaPlayApps == null) {
             IO_EXECUTOR.execute(() -> {
                 if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(getPackageManager());
                 if (sAppIndex == null) sAppIndex = buildAppIndexStatic(this);
-                if (!currentQuery.isEmpty()) {
-                    mainHandler.post(() -> onQueryChanged(currentQuery));
-                }
+                if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(this);
+                if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(this);
+                mainHandler.post(() -> onQueryChanged(currentQuery));
             });
         }
+    }
+
+    private static List<AppEntry> buildSearchableAppsStatic(Context ctx) {
+        PackageManager pm = ctx.getPackageManager();
+        Intent searchIntent = new Intent(Intent.ACTION_SEARCH);
+        List<ResolveInfo> infos = pm.queryIntentActivities(searchIntent, 0);
+        String selfPkg = ctx.getPackageName();
+        Set<String> seenPkgs = new HashSet<>();
+        List<AppEntry> list = new ArrayList<>();
+        for (ResolveInfo info : infos) {
+            if (info.activityInfo == null) continue;
+            String pkg = info.activityInfo.packageName;
+            if (selfPkg.equals(pkg)
+                    || "com.google.android.googlequicksearchbox".equals(pkg)
+                    || pkg.contains("ctsshim")
+                    || "com.google.android.gms".equals(pkg)
+                    || "com.android.updater".equals(pkg)
+                    || "com.xiaomi.account".equals(pkg)
+                    || "com.miui.cloudservice".equals(pkg)) continue;
+            if (!seenPkgs.add(pkg)) continue;
+            String label = info.loadLabel(pm).toString();
+            if (label.isEmpty()) continue;
+            Intent i = new Intent(Intent.ACTION_SEARCH);
+            i.setPackage(pkg);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            list.add(new AppEntry(label, pkg, i, false));
+        }
+        list.sort((a, b) -> Integer.compare(searchablePriority(a.packageName), searchablePriority(b.packageName)));
+        return list;
+    }
+
+    private static int searchablePriority(String pkg) {
+        if (pkg.contains("youtube.music") || pkg.contains("apple.android.music") || pkg.contains("spotify")) return 0;
+        if (pkg.contains("youtube") || pkg.contains("netflix") || pkg.contains("avod")) return 1;
+        if (pkg.equals("com.android.vending") || pkg.contains("amazon") || pkg.contains("flipkart")
+                || pkg.contains("meesho") || pkg.contains("bigbasket") || pkg.contains("myntra")) return 2;
+        if (pkg.contains("reddit") || pkg.contains("linkedin") || pkg.contains("docs")) return 3;
+        return 10;
+    }
+
+    private static List<AppEntry> buildMediaPlayAppsStatic(Context ctx) {
+        PackageManager pm = ctx.getPackageManager();
+        Intent mediaIntent = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+        List<ResolveInfo> infos = pm.queryIntentActivities(mediaIntent, 0);
+        String selfPkg = ctx.getPackageName();
+        Set<String> seenPkgs = new HashSet<>();
+        List<AppEntry> list = new ArrayList<>();
+        for (ResolveInfo info : infos) {
+            if (info.activityInfo == null) continue;
+            String pkg = info.activityInfo.packageName;
+            if (selfPkg.equals(pkg) || !seenPkgs.add(pkg)) continue;
+            String label = info.loadLabel(pm).toString();
+            if (label.isEmpty()) continue;
+            Intent i = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+            i.setPackage(pkg);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            list.add(new AppEntry(label, pkg, i, false));
+        }
+        list.sort((a, b) -> Integer.compare(searchablePriority(a.packageName), searchablePriority(b.packageName)));
+        return list;
     }
 
     private static List<AppEntry> buildAppIndexStatic(Context ctx) {
@@ -787,10 +853,7 @@ public class SpotlightActivity extends Activity {
         if (rawQuery.isEmpty()) {
             isFetchingIo = false;
             pendingOpenCommand = false;
-            displayedResults.clear();
-            resultsList.setVisibility(View.GONE);
-            googleFallbackCard.setVisibility(View.GONE);
-            adapter.notifyDataSetChanged();
+            showEmptySuggestions();
             return;
         }
 
@@ -805,7 +868,8 @@ public class SpotlightActivity extends Activity {
             return;
         }
 
-        // Stage 1 (0 ms, instant on UI thread): Cache check -> Math + Apps + Actions + Settings + Recent
+        // Stage 1 (0 ms, instant on UI thread): Cache check -> Play cmd + Math + Apps + Actions + Settings + Recent
+        tryAddPlayCommandResults(rawQuery);
         String qLower = query.toLowerCase(Locale.ROOT);
         List<String> qVariants = expandNumberVariants(qLower);
 
@@ -969,6 +1033,80 @@ public class SpotlightActivity extends Activity {
         mainHandler.postDelayed(pendingIoTask, 25);
     }
 
+    private void showEmptySuggestions() {
+        List<SearchItem> suggestions = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Map<String, Integer> hits = sLearnedHits;
+
+        List<AppEntry> apps = sAppIndex;
+        if (apps != null && !apps.isEmpty()) {
+            List<AppEntry> rankedApps = new ArrayList<>(apps);
+            rankedApps.sort((a, b) -> {
+                int ca = (hits != null && hits.containsKey(a.titleLower + "|App"))
+                        ? hits.get(a.titleLower + "|App") : 0;
+                int cb = (hits != null && hits.containsKey(b.titleLower + "|App"))
+                        ? hits.get(b.titleLower + "|App") : 0;
+                return Integer.compare(cb, ca);
+            });
+            int appCount = 0;
+            for (AppEntry app : rankedApps) {
+                if (appCount >= 5) break;
+                if (!seen.add(app.titleLower + "|App")) continue;
+                SearchItem item = new SearchItem();
+                item.title = app.title;
+                item.subtitle = "Suggested app";
+                item.badge = "Suggested";
+                item.appPackage = app.packageName;
+                item.canUninstall = app.canUninstall;
+                item.intent = app.launchIntent;
+                item.score = appCount;
+                suggestions.add(item);
+                appCount++;
+            }
+        }
+
+        List<RecentEntry> recents = sRecentItems;
+        if (recents != null) {
+            int recentCount = 0;
+            for (RecentEntry r : recents) {
+                if (recentCount >= 3) break;
+                String badge = r.badge.isEmpty() ? "Recent" : r.badge;
+                if (!seen.add(r.titleLower + "|" + badge)) continue;
+                try {
+                    Intent intent = Intent.parseUri(r.intentUri, Intent.URI_INTENT_SCHEME);
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    SearchItem item = new SearchItem();
+                    item.title = r.title;
+                    item.subtitle = r.subtitle.isEmpty() ? "Recent" : r.subtitle;
+                    item.badge = badge;
+                    item.appPackage = r.appPackage;
+                    item.folderKey = r.folderKey;
+                    item.iconResId = pickIconForRecent(r.badge, r.title);
+                    item.intent = intent;
+                    item.score = 100 + recentCount;
+                    suggestions.add(item);
+                    recentCount++;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        displayedResults.clear();
+        if (suggestions.isEmpty()) {
+            resultsList.setVisibility(View.GONE);
+            googleFallbackCard.setVisibility(View.GONE);
+            adapter.notifyDataSetChanged();
+            return;
+        }
+
+        displayedResults.addAll(suggestions);
+        Collections.reverse(displayedResults);
+        googleFallbackCard.setVisibility(View.GONE);
+        resultsList.setVisibility(View.VISIBLE);
+        adapter.notifyDataSetChanged();
+        resultsList.setSelection(displayedResults.size() - 1);
+    }
+
     private void rebuildAndRender(String query) {
         List<SearchItem> merged = new ArrayList<>(
                 inMemoryResults.size() + contactResults.size() + fileResults.size() + 1);
@@ -1006,7 +1144,7 @@ public class SpotlightActivity extends Activity {
                 googleFallbackSubtitle.setText("Searching contacts & storage for \"" + query + "\"");
             } else {
                 googleFallbackTitle.setText("No on-device results for \"" + query + "\"");
-                googleFallbackSubtitle.setText("Tap to search Google for \"" + query + "\"");
+                googleFallbackSubtitle.setText("Tap to search Google app for \"" + query + "\"");
             }
             googleFallbackCard.setVisibility(View.VISIBLE);
         } else {
@@ -1019,9 +1157,25 @@ public class SpotlightActivity extends Activity {
                 fetching.score = 999;
                 displayedResults.add(fetching);
             } else {
+                List<AppEntry> searchable = sSearchableApps;
+                if (query.length() >= 2 && searchable != null && !searchable.isEmpty()) {
+                    int inAppCount = 0;
+                    for (AppEntry app : searchable) {
+                        if (inAppCount >= 4) break;
+                        SearchItem inApp = new SearchItem();
+                        inApp.title = "Search in " + app.title + " for \"" + query + "\"";
+                        inApp.subtitle = "Search inside " + app.title;
+                        inApp.badge = "In-App";
+                        inApp.appPackage = app.packageName;
+                        inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
+                        inApp.score = 990 + inAppCount;
+                        displayedResults.add(inApp);
+                        inAppCount++;
+                    }
+                }
                 SearchItem web = new SearchItem();
                 web.title = "Search Google for \"" + query + "\"";
-                web.subtitle = "Open in browser";
+                web.subtitle = "Open in Google app";
                 web.badge = "Web";
                 web.icon = getDrawable(R.drawable.ic_web);
                 web.intent = buildGoogleIntent(query);
@@ -1426,7 +1580,7 @@ public class SpotlightActivity extends Activity {
                 return;
             }
             if (item.intent == null) continue;
-            if ("App".equals(item.badge)) {
+            if ("Play".equals(item.badge) || "App".equals(item.badge)) {
                 launchSearchItem(item);
                 return;
             }
@@ -1936,7 +2090,112 @@ public class SpotlightActivity extends Activity {
         return "*/*";
     }
 
+    private void tryAddPlayCommandResults(String rawQuery) {
+        if (rawQuery == null) return;
+        String trimmed = rawQuery.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("play ")) return;
+        String rest = trimmed.substring(5).trim();
+        if (rest.isEmpty()) return;
+
+        String restLower = rest.toLowerCase(Locale.ROOT);
+        int inIdx = Math.max(restLower.lastIndexOf(" in "), restLower.lastIndexOf(" on "));
+        String song;
+        String appQueryLower = null;
+        if (inIdx > 0) {
+            song = rest.substring(0, inIdx).trim();
+            appQueryLower = rest.substring(inIdx + 4).trim().toLowerCase(Locale.ROOT);
+        } else {
+            song = rest;
+        }
+        if (song.isEmpty()) return;
+
+        List<AppEntry> mediaApps = sMediaPlayApps;
+        if (appQueryLower != null && !appQueryLower.isEmpty()) {
+            AppEntry best = findBestAppForPlay(appQueryLower, mediaApps);
+            boolean isMediaIntent = (best != null);
+            if (best == null) {
+                best = findBestAppForPlay(appQueryLower, sSearchableApps);
+            }
+            if (best == null) {
+                best = findBestAppForPlay(appQueryLower, sAppIndex);
+            }
+            if (best != null) {
+                SearchItem item = new SearchItem();
+                item.title = "Play \"" + song + "\" in " + best.title;
+                item.subtitle = "Play in " + best.title;
+                item.badge = "Play";
+                item.appPackage = best.packageName;
+                Intent pi = new Intent(isMediaIntent
+                        ? MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
+                        : best.launchIntent.getAction());
+                pi.setPackage(best.packageName);
+                pi.putExtra(SearchManager.QUERY, song);
+                if (isMediaIntent) {
+                    pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*");
+                }
+                pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                item.intent = pi;
+                item.score = -10;
+                inMemoryResults.add(item);
+                return;
+            }
+        }
+
+        if (mediaApps != null) {
+            int added = 0;
+            for (AppEntry app : mediaApps) {
+                if (added >= 3) break;
+                SearchItem item = new SearchItem();
+                item.title = "Play \"" + song + "\" in " + app.title;
+                item.subtitle = "Play in " + app.title;
+                item.badge = "Play";
+                item.appPackage = app.packageName;
+                Intent pi = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
+                pi.setPackage(app.packageName);
+                pi.putExtra(SearchManager.QUERY, song);
+                pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*");
+                pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                item.intent = pi;
+                item.score = -10 + added;
+                inMemoryResults.add(item);
+                added++;
+            }
+        }
+    }
+
+    private static AppEntry findBestAppForPlay(String appQueryLower, List<AppEntry> candidates) {
+        if (candidates == null || candidates.isEmpty() || appQueryLower.isEmpty()) return null;
+        AppEntry best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (AppEntry app : candidates) {
+            int s = scoreMatch(app.titleLower, app.initials, appQueryLower);
+            if (s >= 0 && s < bestScore) {
+                bestScore = s;
+                best = app;
+            }
+        }
+        if (best != null) return best;
+        // Fallback token match (handles minor typos like "apply music" -> "Apple Music")
+        String[] tokens = appQueryLower.split("\\s+");
+        for (AppEntry app : candidates) {
+            for (String tok : tokens) {
+                if (tok.length() >= 4 && app.titleLower.contains(tok)) {
+                    return app;
+                }
+            }
+        }
+        return null;
+    }
+
     private Intent buildGoogleIntent(String query) {
+        Intent googleApp = new Intent(Intent.ACTION_WEB_SEARCH);
+        googleApp.setPackage("com.google.android.googlequicksearchbox");
+        googleApp.putExtra(SearchManager.QUERY, query);
+        googleApp.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (getPackageManager().resolveActivity(googleApp, 0) != null) {
+            return googleApp;
+        }
         Uri uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(query));
         Intent i = new Intent(Intent.ACTION_VIEW, uri);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
