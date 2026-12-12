@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="52dp"
+    android:viewportWidth="250"
+    android:viewportHeight="52">
+    <!-- Espresso pill -->
+    <path
+        android:fillColor="#CC241711"
+        android:pathData="M24,2 L226,2 A22,22 0 0,1 248,24 L248,28 A22,22 0 0,1 226,50 L24,50 A22,22 0 0,1 2,28 L2,24 A22,22 0 0,1 24,2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,2 L226,2 A22,22 0 0,1 248,24 L248,28 A22,22 0 0,1 226,50 L24,50 A22,22 0 0,1 2,28 L2,24 A22,22 0 0,1 24,2 Z"
+        android:strokeColor="#55E8DDD3"
+        android:strokeWidth="1.2" />
+    <!-- Search icon -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M25,31 A6,6 0 1,1 25,19 A6,6 0 1,1 25,31 Z M29.5,29.5 L34,34"
+        android:strokeColor="#E8DDD3"
+        android:strokeLineCap="round"
+        android:strokeWidth="2.2" />
+    <!-- Search label placeholder bar -->
+    <path
+        android:fillColor="#D9E8DDD3"
+        android:pathData="M44,24 h52 a2,2 0 0,1 0,4 h-52 a2,2 0 0,1 0,-4 z" />
+    <path
+        android:fillColor="#88CBBBA8"
+        android:pathData="M168,24.5 h60 a1.5,1.5 0 0,1 0,3 h-60 a1.5,1.5 0 0,1 0,-3 z" />
+</vector>

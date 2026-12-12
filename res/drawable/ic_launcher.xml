@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Espresso rounded squircle background -->
+    <path
+        android:fillColor="#2A1A12"
+        android:pathData="M24,6 L84,6 A18,18 0 0,1 102,24 L102,84 A18,18 0 0,1 84,102 L24,102 A18,18 0 0,1 6,84 L6,24 A18,18 0 0,1 24,6 Z" />
+    <!-- Subtle warm cream border -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,6 L84,6 A18,18 0 0,1 102,24 L102,84 A18,18 0 0,1 84,102 L24,102 A18,18 0 0,1 6,84 L6,24 A18,18 0 0,1 24,6 Z"
+        android:strokeColor="#55E8DDD3"
+        android:strokeWidth="2" />
+    <!-- Cream Spotlight magnifying glass -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M48,66 A18,18 0 1,1 48,30 A18,18 0 1,1 48,66 Z M61,61 L76,76"
+        android:strokeColor="#F5EDE4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.5" />
+    <!-- Subtle inner warm accent dot -->
+    <path
+        android:fillColor="#E5A96D"
+        android:pathData="M48,48 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+</vector>

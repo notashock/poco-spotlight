@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="62dp"
+    android:viewportWidth="250"
+    android:viewportHeight="62">
+    <!-- Espresso pill -->
+    <path
+        android:fillColor="#CC241711"
+        android:pathData="M22,2 L228,2 A20,20 0 0,1 248,22 L248,40 A20,20 0 0,1 228,60 L22,60 A20,20 0 0,1 2,40 L2,22 A20,20 0 0,1 22,2 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M22,2 L228,2 A20,20 0 0,1 248,22 L248,40 A20,20 0 0,1 228,60 L22,60 A20,20 0 0,1 2,40 L2,22 A20,20 0 0,1 22,2 Z"
+        android:strokeColor="#55E8DDD3"
+        android:strokeWidth="1.2" />
+    <!-- Stylized bold time bars on left (represents 21:45) -->
+    <path
+        android:fillColor="#F5EDE4"
+        android:pathData="M20,20 h14 v4 h-10 v5 h10 v13 h-14 v-4 h10 v-5 h-10 z M38,20 h6 v22 h-6 z M48,25 h4 v4 h-4 z M48,35 h4 v4 h-4 z M56,20 h6 v11 h7 v-11 h5 v22 h-5 v-7 h-13 z M78,20 h14 v4 h-9 v5 h9 v13 h-14 v-4 h9 v-5 h-9 z" />
+    <!-- Stylized greeting & date bars on right -->
+    <path
+        android:fillColor="#F2EAE1"
+        android:pathData="M168,21 h62 a2,2 0 0,1 0,4 h-62 a2,2 0 0,1 0,-4 z" />
+    <path
+        android:fillColor="#B8A693"
+        android:pathData="M154,35 h76 a2,2 0 0,1 0,4 h-76 a2,2 0 0,1 0,-4 z" />
+</vector>

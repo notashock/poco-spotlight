@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ab.pocospotlight"
-    android:versionCode="19"
-    android:versionName="3.1">
+    android:versionCode="20"
+    android:versionName="3.2">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -32,7 +32,9 @@
     <application
         android:name=".SpotlightApp"
         android:allowBackup="false"
+        android:icon="@drawable/ic_launcher"
         android:label="@string/app_name"
+        android:roundIcon="@drawable/ic_launcher"
         android:theme="@style/SpotlightTheme">
 
         <activity
