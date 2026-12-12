@@ -1025,6 +1025,12 @@ public class SpotlightActivity extends Activity {
             return;
         }
 
+        if (tryAddSlashAppSearch(rawQuery)) {
+            isFetchingIo = false;
+            rebuildAndRender(query);
+            return;
+        }
+
         tryAddPlayCommandResults(rawQuery);
         tryAddConversationResults(rawQuery, qLower);
 
@@ -1293,11 +1299,13 @@ public class SpotlightActivity extends Activity {
         displayedResults.addAll(merged);
 
         boolean openCmd = isOpenCommand(currentQuery);
-        if (!openCmd && !isFetchingIo && query.length() >= 2) {
+        boolean slashCmd = isSlashCommand(currentQuery);
+        if (!openCmd && !slashCmd && !isFetchingIo && query.length() >= 2) {
             List<AppEntry> searchable = sSearchableApps;
             if (searchable != null && !searchable.isEmpty()) {
                 List<SearchItem> inAppScored = new ArrayList<>();
                 String qLower = query.toLowerCase(Locale.ROOT);
+                Map<String, Integer> hits = sLearnedHits;
                 for (AppEntry app : searchable) {
                     int prio = searchablePriority(app.packageName);
                     if (prio > 3) continue;
@@ -1306,20 +1314,15 @@ public class SpotlightActivity extends Activity {
                     inApp.subtitle = "Search inside " + app.title;
                     inApp.badge = "In-App";
                     inApp.appPackage = app.packageName;
-                    if (app.searchUrlTemplate != null) {
-                        inApp.intent = new Intent(Intent.ACTION_VIEW,
-                                Uri.parse(app.searchUrlTemplate.replace("%s", Uri.encode(query))));
-                        inApp.intent.setPackage(app.packageName);
-                        inApp.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    } else {
-                        inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
-                    }
-                    int learned = getLearnedBoost(qLower, app.titleLower, "In-App");
+                    inApp.intent = buildInAppSearchIntent(app, query);
+                    int appInAppHits = (hits != null && hits.containsKey("inapp:" + app.packageName))
+                            ? hits.get("inapp:" + app.packageName) : 0;
+                    int learned = getLearnedBoost(qLower, app.titleLower, "In-App") + Math.min(40, appInAppHits * 4);
                     inApp.score = computeRankScore(prio * 2, 700, learned);
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
-                int limit = Math.min(12, inAppScored.size());
+                int limit = Math.min(6, inAppScored.size());
                 for (int i = 0; i < limit; i++) {
                     displayedResults.add(inAppScored.get(i));
                 }
@@ -1753,7 +1756,8 @@ public class SpotlightActivity extends Activity {
                 return;
             }
             if (item.intent == null) continue;
-            if ("Play".equals(item.badge) || "App".equals(item.badge)) {
+            if ("Play".equals(item.badge) || "App".equals(item.badge)
+                    || (isSlashCommand(currentQuery) && "In-App".equals(item.badge))) {
                 launchSearchItem(item);
                 return;
             }
@@ -2157,6 +2161,11 @@ public class SpotlightActivity extends Activity {
         Map<String, Integer> hits = (sLearnedHits != null) ? new HashMap<>(sLearnedHits) : loadCountMap(KEY_LEARNED_HITS);
         int h = hits.containsKey(itemKey) ? hits.get(itemKey) : 0;
         hits.put(itemKey, Math.min(50, h + 1));
+        if ("In-App".equals(item.badge) && item.appPackage != null && !item.appPackage.isEmpty()) {
+            String appHitKey = "inapp:" + item.appPackage;
+            int ah = hits.containsKey(appHitKey) ? hits.get(appHitKey) : 0;
+            hits.put(appHitKey, Math.min(50, ah + 1));
+        }
         trimCountMap(hits);
         sLearnedHits = hits;
         saveCountMap(KEY_LEARNED_HITS, hits);
@@ -2271,6 +2280,93 @@ public class SpotlightActivity extends Activity {
             }
         }
         return "*/*";
+    }
+
+    private static boolean isSlashCommand(String raw) {
+        if (raw == null) return false;
+        String t = raw.trim();
+        return t.startsWith("/") || t.contains(" /");
+    }
+
+    private Intent buildInAppSearchIntent(AppEntry app, String query) {
+        if (app.searchUrlTemplate != null) {
+            Intent i = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(app.searchUrlTemplate.replace("%s", Uri.encode(query))));
+            i.setPackage(app.packageName);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            return i;
+        }
+        Intent i = new Intent(app.launchIntent);
+        i.putExtra(SearchManager.QUERY, query);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return i;
+    }
+
+    private boolean tryAddSlashAppSearch(String rawQuery) {
+        if (!isSlashCommand(rawQuery)) return false;
+        String trimmed = rawQuery.trim();
+        String appPart;
+        String searchQuery;
+        if (trimmed.startsWith("/")) {
+            String after = trimmed.substring(1).trim();
+            int sp = after.indexOf(' ');
+            if (sp > 0) {
+                appPart = after.substring(0, sp).trim();
+                searchQuery = after.substring(sp + 1).trim();
+            } else {
+                appPart = after;
+                searchQuery = "";
+            }
+        } else {
+            int slashIdx = trimmed.lastIndexOf(" /");
+            searchQuery = trimmed.substring(0, slashIdx).trim();
+            appPart = trimmed.substring(slashIdx + 2).trim();
+        }
+        if (appPart.isEmpty()) return false;
+
+        String appLower = appPart.toLowerCase(Locale.ROOT);
+        Set<String> seenPkgs = new HashSet<>();
+        List<SearchItem> matches = new ArrayList<>();
+
+        if (!searchQuery.isEmpty() && sSearchableApps != null) {
+            for (AppEntry app : sSearchableApps) {
+                int s = scoreMatch(app.titleLower, app.initials, appLower);
+                if (s >= 0 && seenPkgs.add(app.packageName)) {
+                    SearchItem item = new SearchItem();
+                    item.title = "Search in " + app.title + " for \"" + searchQuery + "\"";
+                    item.subtitle = "Search inside " + app.title + " (boosts rank)";
+                    item.badge = "In-App";
+                    item.appPackage = app.packageName;
+                    item.intent = buildInAppSearchIntent(app, searchQuery);
+                    item.score = computeRankScore(s, -20, 0);
+                    matches.add(item);
+                }
+            }
+        }
+
+        if (sAppIndex != null) {
+            for (AppEntry app : sAppIndex) {
+                int s = scoreMatch(app.titleLower, app.initials, appLower);
+                if (s >= 0 && seenPkgs.add(app.packageName)) {
+                    SearchItem item = new SearchItem();
+                    item.title = "Open " + app.title;
+                    item.subtitle = searchQuery.isEmpty() ? "Launch app" : "Open " + app.title + " (boosts rank)";
+                    item.badge = searchQuery.isEmpty() ? "App" : "In-App";
+                    item.appPackage = app.packageName;
+                    item.canUninstall = app.canUninstall;
+                    item.intent = app.launchIntent;
+                    item.score = computeRankScore(s, 0, 0);
+                    matches.add(item);
+                }
+            }
+        }
+
+        Collections.sort(matches, Comparator.comparingInt(a -> a.score));
+        int limit = Math.min(6, matches.size());
+        for (int i = 0; i < limit; i++) {
+            inMemoryResults.add(matches.get(i));
+        }
+        return true;
     }
 
     private void tryAddPlayCommandResults(String rawQuery) {
