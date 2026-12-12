@@ -5,4 +5,5 @@
     <string name="clock_widget_name">Minimal Espresso Clock</string>
     <string name="clock_widget_desc">5×1 clock with greeting &amp; tap-to-search</string>
     <string name="spotlight_widget_desc">5×1 Spotlight search bar</string>
+    <string name="accessibility_desc">Allows Spotlight to take screenshots, toggle split screen, and lock screen on command.</string>
 </resources>

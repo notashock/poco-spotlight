@@ -2,16 +2,20 @@ package com.ab.pocospotlight;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -71,17 +75,24 @@ public class SpotlightActivity extends Activity {
     private static final String KEY_RECENT_ITEMS = "recent_items";
     private static final String KEY_LEARNED_HITS = "learned_hits";
     private static final String KEY_LEARNED_ASSOC = "learned_assoc";
+    private static final String KEY_APP_MODES = "app_modes";
     private static final int MAX_RECENT_FOLDERS = 10;
     private static final int MAX_RECENT_ITEMS = 15;
     private static final int MAX_LEARNED_ENTRIES = 100;
 
+    private static final int MODE_NORMAL = 0;
+    private static final int MODE_FLOATING = 1;
+    private static final int MODE_SPLIT = 2;
+
     // Lightweight static app, recent, self-learning & query-result caches
     private static volatile List<AppEntry> sAppIndex = null;
     private static volatile List<SettingEntry> sSettingIndex = null;
+    private static volatile List<ActionEntry> sActionIndex = null;
     private static volatile List<String> sRecentFolders = null;
     private static volatile List<RecentEntry> sRecentItems = null;
     private static volatile Map<String, Integer> sLearnedHits = null;
     private static volatile Map<String, Integer> sLearnedAssoc = null;
+    private static volatile Map<String, Integer> sAppModes = null;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
     private static final String[][] NUM_PAIRS = new String[][]{
@@ -104,13 +115,31 @@ public class SpotlightActivity extends Activity {
         final String initials;
         final String packageName;
         final Intent launchIntent;
+        final boolean supportsMultiWindow;
 
-        AppEntry(String title, String packageName, Intent launchIntent) {
+        AppEntry(String title, String packageName, Intent launchIntent, boolean supportsMultiWindow) {
             this.title = title;
             this.titleLower = title.toLowerCase(Locale.ROOT);
             this.initials = extractInitials(this.titleLower);
             this.packageName = packageName;
             this.launchIntent = launchIntent;
+            this.supportsMultiWindow = supportsMultiWindow;
+        }
+    }
+
+    private static final class ActionEntry {
+        final String title;
+        final String titleLower;
+        final String subtitle;
+        final String initials;
+        final int actionId;
+
+        ActionEntry(String title, String subtitle, int actionId) {
+            this.title = title;
+            this.titleLower = title.toLowerCase(Locale.ROOT);
+            this.subtitle = subtitle;
+            this.initials = extractInitials(this.titleLower);
+            this.actionId = actionId;
         }
     }
 
@@ -164,6 +193,8 @@ public class SpotlightActivity extends Activity {
         String badge;
         String appPackage; // Lazy-loaded via LruCache
         String folderKey;  // Non-null for storage files
+        boolean supportsMultiWindow;
+        int actionId;      // Non-zero for built-in device functions
         int iconResId;
         Drawable icon;
         Intent intent;
@@ -195,8 +226,11 @@ public class SpotlightActivity extends Activity {
     private ResultAdapter adapter;
     private String currentQuery = "";
     private Runnable pendingIoTask;
+    private Runnable autoLaunchRunnable;
+    private int autoLaunchSecondsLeft = 0;
     private boolean isClosing = false;
     private boolean isFetchingIo = false;
+    private boolean pendingOpenCommand = false;
 
     private SpeechRecognizer speechRecognizer;
     private boolean isListening = false;
@@ -315,6 +349,7 @@ public class SpotlightActivity extends Activity {
         if (pendingIoTask != null) {
             mainHandler.removeCallbacks(pendingIoTask);
         }
+        cancelAutoLaunchTimer();
         destroySpeechRecognizer();
         iconCache.evictAll();
     }
@@ -349,6 +384,7 @@ public class SpotlightActivity extends Activity {
             return;
         }
         isClosing = true;
+        cancelAutoLaunchTimer();
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null && searchInput != null) {
             imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
@@ -470,6 +506,10 @@ public class SpotlightActivity extends Activity {
             public void onResults(Bundle results) {
                 setListeningUi(false);
                 applyVoiceBundle(results);
+                if (isOpenCommand(currentQuery)) {
+                    pendingOpenCommand = true;
+                    tryExecuteOpenCommand();
+                }
             }
         });
     }
@@ -598,6 +638,8 @@ public class SpotlightActivity extends Activity {
             if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(ctx);
             if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
             if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
+            if (sAppModes == null) sAppModes = loadCountMapStatic(ctx, KEY_APP_MODES);
+            if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
             if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
         });
@@ -608,6 +650,8 @@ public class SpotlightActivity extends Activity {
         if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(this);
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
+        if (sAppModes == null) sAppModes = loadCountMapStatic(this, KEY_APP_MODES);
+        if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
         if (sSettingIndex == null || sAppIndex == null) {
             IO_EXECUTOR.execute(() -> {
                 if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(getPackageManager());
@@ -632,9 +676,46 @@ public class SpotlightActivity extends Activity {
             Intent launch = pm.getLaunchIntentForPackage(pkg);
             if (launch == null) continue;
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-            list.add(new AppEntry(info.loadLabel(pm).toString(), pkg, launch));
+            boolean multiWindow = isActivityResizeable(info.activityInfo);
+            list.add(new AppEntry(info.loadLabel(pm).toString(), pkg, launch, multiWindow));
         }
         Collections.sort(list, Comparator.comparing(a -> a.titleLower));
+        return list;
+    }
+
+    private static boolean isActivityResizeable(ActivityInfo ai) {
+        if (ai == null) return false;
+        try {
+            int resizeMode = ActivityInfo.class.getField("resizeMode").getInt(ai);
+            return resizeMode != 0; // 0 = RESIZE_MODE_UNRESIZEABLE
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static final int ACT_VOL_UP = 1;
+    private static final int ACT_VOL_DOWN = 2;
+    private static final int ACT_MUTE = 3;
+    private static final int ACT_UNMUTE = 4;
+    private static final int ACT_TORCH_ON = 5;
+    private static final int ACT_TORCH_OFF = 6;
+    private static final int ACT_SCREENSHOT = 7;
+    private static final int ACT_LOCK = 8;
+    private static final int ACT_NOTIFS = 9;
+    private static final int ACT_QUICK_SETTINGS = 10;
+
+    private static List<ActionEntry> buildActionIndexStatic() {
+        List<ActionEntry> list = new ArrayList<>(10);
+        list.add(new ActionEntry("Volume Up", "Increase media volume", ACT_VOL_UP));
+        list.add(new ActionEntry("Volume Down", "Decrease media volume", ACT_VOL_DOWN));
+        list.add(new ActionEntry("Mute Volume", "Mute media audio", ACT_MUTE));
+        list.add(new ActionEntry("Unmute Volume", "Restore media audio", ACT_UNMUTE));
+        list.add(new ActionEntry("Flashlight On", "Turn on camera torch", ACT_TORCH_ON));
+        list.add(new ActionEntry("Flashlight Off", "Turn off camera torch", ACT_TORCH_OFF));
+        list.add(new ActionEntry("Take Screenshot", "Capture current screen", ACT_SCREENSHOT));
+        list.add(new ActionEntry("Lock Screen", "Turn off screen & lock", ACT_LOCK));
+        list.add(new ActionEntry("Notifications", "Pull down notification shade", ACT_NOTIFS));
+        list.add(new ActionEntry("Quick Settings", "Open control center tiles", ACT_QUICK_SETTINGS));
         return list;
     }
 
@@ -722,16 +803,29 @@ public class SpotlightActivity extends Activity {
         }
     }
 
-    private void onQueryChanged(String query) {
+    private void onQueryChanged(String rawQuery) {
         if (pendingIoTask != null) {
             mainHandler.removeCallbacks(pendingIoTask);
         }
+        cancelAutoLaunchTimer();
         final int seq = querySeq.incrementAndGet();
 
         inMemoryResults.clear();
         contactResults.clear();
         fileResults.clear();
 
+        if (rawQuery.isEmpty()) {
+            isFetchingIo = false;
+            pendingOpenCommand = false;
+            displayedResults.clear();
+            resultsList.setVisibility(View.GONE);
+            googleFallbackCard.setVisibility(View.GONE);
+            adapter.notifyDataSetChanged();
+            return;
+        }
+
+        final boolean openCmd = isOpenCommand(rawQuery);
+        final String query = openCmd ? stripOpenPrefix(rawQuery) : rawQuery;
         if (query.isEmpty()) {
             isFetchingIo = false;
             displayedResults.clear();
@@ -741,7 +835,7 @@ public class SpotlightActivity extends Activity {
             return;
         }
 
-        // Stage 1 (0 ms, instant on UI thread): Check query cache first, else Math + Apps + Recent + Settings
+        // Stage 1 (0 ms, instant on UI thread): Cache check -> Math + Apps + Actions + Settings + Recent
         String qLower = query.toLowerCase(Locale.ROOT);
         List<String> qVariants = expandNumberVariants(qLower);
 
@@ -770,14 +864,33 @@ public class SpotlightActivity extends Activity {
                     if (s >= 0) {
                         SearchItem item = new SearchItem();
                         item.title = app.title;
-                        item.subtitle = "Application";
+                        item.subtitle = getAppSubtitle(app.packageName);
                         item.badge = "App";
                         item.appPackage = app.packageName;
+                        item.supportsMultiWindow = app.supportsMultiWindow;
                         item.intent = app.launchIntent;
                         int learned = getLearnedBoost(qLower, app.titleLower, "App");
                         item.score = computeRankScore(s, 100, learned);
                         inMemoryResults.add(item);
                         seenKeys.add(app.titleLower + "|App");
+                    }
+                }
+            }
+
+            // 1b. BUILT-IN DEVICE FUNCTIONS (Volume, Flashlight, Screenshot, Lock, etc. - categoryWeight = 150)
+            List<ActionEntry> actions = sActionIndex;
+            if (actions != null) {
+                for (ActionEntry act : actions) {
+                    int s = scoreMatchVariants(act.titleLower, act.initials, qVariants);
+                    if (s >= 0) {
+                        SearchItem item = new SearchItem();
+                        item.title = act.title;
+                        item.subtitle = act.subtitle;
+                        item.badge = "Action";
+                        item.actionId = act.actionId;
+                        item.iconResId = R.drawable.ic_action;
+                        item.score = computeRankScore(s, 150, 0);
+                        inMemoryResults.add(item);
                     }
                 }
             }
@@ -950,6 +1063,13 @@ public class SpotlightActivity extends Activity {
             resultsList.setVisibility(View.VISIBLE);
         }
         adapter.notifyDataSetChanged();
+        if (!isFetchingIo) {
+            if (pendingOpenCommand) {
+                tryExecuteOpenCommand();
+            } else {
+                scheduleAutoLaunchIfSaved();
+            }
+        }
     }
 
     /**
@@ -1296,9 +1416,21 @@ public class SpotlightActivity extends Activity {
     }
 
     private void launchTopMatch() {
+        if (isOpenCommand(currentQuery)) {
+            pendingOpenCommand = true;
+            if (!isFetchingIo) {
+                tryExecuteOpenCommand();
+            }
+            return;
+        }
         SearchItem topLaunchable = null;
         for (SearchItem item : displayedResults) {
-            if (item.intent == null || "Web".equals(item.badge)) continue;
+            if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
+            if (item.actionId != 0) {
+                executeDeviceAction(item.actionId);
+                return;
+            }
+            if (item.intent == null) continue;
             if ("App".equals(item.badge)) {
                 launchSearchItem(item);
                 return;
@@ -1314,16 +1446,94 @@ public class SpotlightActivity extends Activity {
         }
     }
 
+    private void tryExecuteOpenCommand() {
+        pendingOpenCommand = false;
+        SearchItem bestFileOrApp = null;
+        for (SearchItem item : displayedResults) {
+            if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
+            if ("File".equals(item.badge) || "Recent".equals(item.badge)) {
+                launchSearchItem(item);
+                return;
+            }
+            if (bestFileOrApp == null && (item.intent != null || item.actionId != 0)) {
+                bestFileOrApp = item;
+            }
+        }
+        if (bestFileOrApp != null) {
+            if (bestFileOrApp.actionId != 0) executeDeviceAction(bestFileOrApp.actionId);
+            else launchSearchItem(bestFileOrApp);
+        }
+    }
+
+    private static boolean isOpenCommand(String raw) {
+        if (raw == null) return false;
+        String l = raw.trim().toLowerCase(Locale.ROOT);
+        return l.startsWith("open ") || l.startsWith("launch ") || l.startsWith("show ");
+    }
+
+    private static String stripOpenPrefix(String raw) {
+        String t = raw.trim();
+        String l = t.toLowerCase(Locale.ROOT);
+        if (l.startsWith("open ")) return t.substring(5).trim();
+        if (l.startsWith("launch ")) return t.substring(7).trim();
+        if (l.startsWith("show ")) return t.substring(5).trim();
+        return t;
+    }
+
     private void launchSearchItem(SearchItem item) {
-        if (item == null || item.intent == null) return;
+        launchAppWithMode(item, MODE_NORMAL);
+    }
+
+    private void launchAppWithMode(SearchItem item, int mode) {
+        if (item == null) return;
+        cancelAutoLaunchTimer();
+        if (item.actionId != 0) {
+            executeDeviceAction(item.actionId);
+            return;
+        }
+        if (item.intent == null) return;
         if (item.folderKey != null && !item.folderKey.isEmpty()) {
             recordRecentFolder(item.folderKey);
         }
-        if (!"Web".equals(item.badge) && !"Calc".equals(item.badge)) {
+        if (!"Web".equals(item.badge) && !"Calc".equals(item.badge) && !"...".equals(item.badge)) {
             recordRecentItem(item, currentQuery);
             recordLearnedPattern(currentQuery, item);
         }
+        if ("App".equals(item.badge) && item.appPackage != null) {
+            recordAppMode(item.appPackage, mode);
+        }
         try {
+            if (mode == MODE_FLOATING) {
+                ActivityOptions opts = ActivityOptions.makeBasic();
+                int w = getResources().getDisplayMetrics().widthPixels;
+                int h = getResources().getDisplayMetrics().heightPixels;
+                Rect bounds = new Rect((int) (w * 0.08f), (int) (h * 0.14f), (int) (w * 0.92f), (int) (h * 0.72f));
+                opts.setLaunchBounds(bounds);
+                try {
+                    ActivityOptions.class.getMethod("setLaunchWindowingMode", int.class).invoke(opts, 5);
+                } catch (Throwable ignored) {
+                }
+                startActivity(item.intent, opts.toBundle());
+                finish();
+                return;
+            } else if (mode == MODE_SPLIT) {
+                if (!SpotlightAccessibilityService.isEnabled()) {
+                    Toast.makeText(this, "Enable Spotlight Accessibility for Split Screen", Toast.LENGTH_SHORT).show();
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                }
+                SpotlightAccessibilityService.toggleSplitScreen();
+                Intent splitIntent = new Intent(item.intent);
+                splitIntent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT | Intent.FLAG_ACTIVITY_NEW_TASK);
+                mainHandler.postDelayed(() -> {
+                    try {
+                        startActivity(splitIntent);
+                    } catch (Exception ignored) {
+                    }
+                }, 320);
+                finish();
+                return;
+            }
             startActivity(item.intent);
             finish();
         } catch (Exception e) {
@@ -1335,6 +1545,121 @@ public class SpotlightActivity extends Activity {
             } catch (Exception ex) {
                 Toast.makeText(this, "No app available to open this item", Toast.LENGTH_SHORT).show();
             }
+        }
+    }
+
+    private void executeDeviceAction(int actionId) {
+        cancelAutoLaunchTimer();
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            switch (actionId) {
+                case ACT_VOL_UP:
+                    if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                    return;
+                case ACT_VOL_DOWN:
+                    if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                    return;
+                case ACT_MUTE:
+                    if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                    return;
+                case ACT_UNMUTE:
+                    if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                    return;
+                case ACT_TORCH_ON:
+                case ACT_TORCH_OFF:
+                    CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+                    if (cm != null && cm.getCameraIdList().length > 0) {
+                        cm.setTorchMode(cm.getCameraIdList()[0], actionId == ACT_TORCH_ON);
+                        Toast.makeText(this, actionId == ACT_TORCH_ON ? "Flashlight On" : "Flashlight Off", Toast.LENGTH_SHORT).show();
+                    }
+                    return;
+                case ACT_SCREENSHOT:
+                    if (!SpotlightAccessibilityService.isEnabled()) {
+                        Toast.makeText(this, "Enable Spotlight Accessibility for Screenshot", Toast.LENGTH_SHORT).show();
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return;
+                    }
+                    finish();
+                    mainHandler.postDelayed(SpotlightAccessibilityService::takeScreenshot, 220);
+                    return;
+                case ACT_LOCK:
+                    if (!SpotlightAccessibilityService.isEnabled()) {
+                        Toast.makeText(this, "Enable Spotlight Accessibility to Lock Screen", Toast.LENGTH_SHORT).show();
+                        startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        return;
+                    }
+                    finish();
+                    mainHandler.postDelayed(SpotlightAccessibilityService::lockScreen, 180);
+                    return;
+                case ACT_NOTIFS:
+                    if (SpotlightAccessibilityService.openNotifications()) finish();
+                    else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+                case ACT_QUICK_SETTINGS:
+                    if (SpotlightAccessibilityService.openQuickSettings()) finish();
+                    else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return;
+            }
+        } catch (Exception e) {
+            Toast.makeText(this, "Action unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String getAppSubtitle(String pkg) {
+        int mode = getSavedAppMode(pkg);
+        if (mode == MODE_FLOATING) return "Application · Last: Floating";
+        if (mode == MODE_SPLIT) return "Application · Last: Split Screen";
+        return "Application";
+    }
+
+    private int getSavedAppMode(String pkg) {
+        if (pkg == null || sAppModes == null) return MODE_NORMAL;
+        Integer m = sAppModes.get(pkg);
+        return m != null ? m : MODE_NORMAL;
+    }
+
+    private void recordAppMode(String pkg, int mode) {
+        if (pkg == null) return;
+        Map<String, Integer> map = (sAppModes != null) ? new HashMap<>(sAppModes) : loadCountMapStatic(this, KEY_APP_MODES);
+        map.put(pkg, mode);
+        sAppModes = map;
+        saveCountMap(KEY_APP_MODES, map);
+        sQueryCache.evictAll();
+    }
+
+    private void scheduleAutoLaunchIfSaved() {
+        cancelAutoLaunchTimer();
+        if (isListening || isClosing || displayedResults.isEmpty()) return;
+        final SearchItem top = displayedResults.get(0);
+        if (!"App".equals(top.badge) || top.appPackage == null) return;
+        final int savedMode = getSavedAppMode(top.appPackage);
+        if (savedMode == MODE_NORMAL) return;
+
+        autoLaunchSecondsLeft = 3;
+        final String modeLabel = (savedMode == MODE_FLOATING) ? "Floating" : "Split";
+        autoLaunchRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (isClosing || isListening || displayedResults.isEmpty() || displayedResults.get(0) != top) {
+                    return;
+                }
+                if (autoLaunchSecondsLeft <= 0) {
+                    launchAppWithMode(top, savedMode);
+                    return;
+                }
+                top.subtitle = "Auto-opening in " + modeLabel + " (" + autoLaunchSecondsLeft + "s)…";
+                adapter.notifyDataSetChanged();
+                autoLaunchSecondsLeft--;
+                mainHandler.postDelayed(this, 1000);
+            }
+        };
+        mainHandler.postDelayed(autoLaunchRunnable, 900);
+    }
+
+    private void cancelAutoLaunchTimer() {
+        if (autoLaunchRunnable != null) {
+            mainHandler.removeCallbacks(autoLaunchRunnable);
+            autoLaunchRunnable = null;
         }
     }
 
@@ -1723,6 +2048,30 @@ public class SpotlightActivity extends Activity {
             ((TextView) v.findViewById(R.id.item_title)).setText(item.title);
             ((TextView) v.findViewById(R.id.item_subtitle)).setText(item.subtitle);
             ((TextView) v.findViewById(R.id.item_badge)).setText(item.badge);
+
+            ImageView btnFloating = v.findViewById(R.id.btn_floating);
+            ImageView btnSplit = v.findViewById(R.id.btn_split);
+            boolean showAppModes = "App".equals(item.badge) && item.supportsMultiWindow;
+            if (showAppModes) {
+                btnFloating.setVisibility(View.VISIBLE);
+                btnSplit.setVisibility(View.VISIBLE);
+                btnFloating.setOnClickListener(view -> launchAppWithMode(item, MODE_FLOATING));
+                btnSplit.setOnClickListener(view -> launchAppWithMode(item, MODE_SPLIT));
+            } else {
+                btnFloating.setVisibility(View.GONE);
+                btnSplit.setVisibility(View.GONE);
+                btnFloating.setOnClickListener(null);
+                btnSplit.setOnClickListener(null);
+            }
+
+            v.setOnClickListener(view -> {
+                if ("...".equals(item.badge)) return;
+                if (item.actionId != 0) {
+                    executeDeviceAction(item.actionId);
+                } else {
+                    launchSearchItem(item);
+                }
+            });
             return v;
         }
     }
