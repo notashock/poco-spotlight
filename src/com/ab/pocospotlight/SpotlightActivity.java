@@ -1,0 +1,1729 @@
+package com.ab.pocospotlight;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.ContentResolver;
+import android.content.ContentUris;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.database.Cursor;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.AlarmClock;
+import android.provider.ContactsContract;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.LruCache;
+import android.view.KeyEvent;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.MimeTypeMap;
+import android.widget.BaseAdapter;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+public class SpotlightActivity extends Activity {
+
+    private static final int REQ_CONTACTS = 101;
+    private static final int REQ_MEDIA = 102;
+    private static final int REQ_AUDIO = 103;
+    private static final int MAX_RESULTS = 12;
+    private static final String PREFS_NAME = "spotlight_prefs";
+    private static final String KEY_RECENT_FOLDERS = "recent_folders";
+    private static final String KEY_RECENT_ITEMS = "recent_items";
+    private static final String KEY_LEARNED_HITS = "learned_hits";
+    private static final String KEY_LEARNED_ASSOC = "learned_assoc";
+    private static final int MAX_RECENT_FOLDERS = 10;
+    private static final int MAX_RECENT_ITEMS = 15;
+    private static final int MAX_LEARNED_ENTRIES = 100;
+
+    // Lightweight static app, recent, self-learning & query-result caches
+    private static volatile List<AppEntry> sAppIndex = null;
+    private static volatile List<SettingEntry> sSettingIndex = null;
+    private static volatile List<String> sRecentFolders = null;
+    private static volatile List<RecentEntry> sRecentItems = null;
+    private static volatile Map<String, Integer> sLearnedHits = null;
+    private static volatile Map<String, Integer> sLearnedAssoc = null;
+    private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
+
+    private static final String[][] NUM_PAIRS = new String[][]{
+            {"0", "zero"}, {"1", "one"}, {"2", "two"}, {"3", "three"},
+            {"4", "four"}, {"5", "five"}, {"6", "six"}, {"7", "seven"},
+            {"8", "eight"}, {"9", "nine"}, {"10", "ten"},
+            {"1st", "first"}, {"2nd", "second"}, {"3rd", "third"}
+    };
+
+    private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "spotlight-io");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY);
+        return t;
+    });
+
+    private static final class AppEntry {
+        final String title;
+        final String titleLower;
+        final String initials;
+        final String packageName;
+        final Intent launchIntent;
+
+        AppEntry(String title, String packageName, Intent launchIntent) {
+            this.title = title;
+            this.titleLower = title.toLowerCase(Locale.ROOT);
+            this.initials = extractInitials(this.titleLower);
+            this.packageName = packageName;
+            this.launchIntent = launchIntent;
+        }
+    }
+
+    private static final class SettingEntry {
+        final String title;
+        final String titleLower;
+        final String subtitle;
+        final String subtitleLower;
+        final String initials;
+        final Intent intent;
+
+        SettingEntry(String title, String subtitle, String action) {
+            this.title = title;
+            this.titleLower = title.toLowerCase(Locale.ROOT);
+            this.subtitle = subtitle;
+            this.subtitleLower = subtitle.toLowerCase(Locale.ROOT);
+            this.initials = extractInitials(this.titleLower);
+            this.intent = new Intent(action);
+            this.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        }
+    }
+
+    private static final class RecentEntry {
+        final String title;
+        final String titleLower;
+        final String initials;
+        final String subtitle;
+        final String badge;
+        final String appPackage;
+        final String folderKey;
+        final String queryLower;
+        final String intentUri;
+
+        RecentEntry(String title, String subtitle, String badge, String appPackage,
+                    String folderKey, String queryUsed, String intentUri) {
+            this.title = title;
+            this.titleLower = title.toLowerCase(Locale.ROOT);
+            this.initials = extractInitials(this.titleLower);
+            this.subtitle = subtitle != null ? subtitle : "";
+            this.badge = badge != null ? badge : "";
+            this.appPackage = appPackage;
+            this.folderKey = folderKey;
+            this.queryLower = queryUsed != null ? queryUsed.toLowerCase(Locale.ROOT) : "";
+            this.intentUri = intentUri;
+        }
+    }
+
+    private static final class SearchItem {
+        String title;
+        String subtitle;
+        String badge;
+        String appPackage; // Lazy-loaded via LruCache
+        String folderKey;  // Non-null for storage files
+        int iconResId;
+        Drawable icon;
+        Intent intent;
+        int score;
+    }
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final AtomicInteger querySeq = new AtomicInteger(0);
+    private final LruCache<String, Drawable> iconCache = new LruCache<>(36);
+
+    private View spotlightBackdrop;
+    private View spotlightPanel;
+    private View searchBarPill;
+    private EditText searchInput;
+    private TextView btnClear;
+    private ImageView btnMic;
+    private TextView contactsBanner;
+    private TextView filesBanner;
+    private ListView resultsList;
+    private LinearLayout googleFallbackCard;
+    private TextView googleFallbackTitle;
+    private TextView googleFallbackSubtitle;
+
+    private final List<SearchItem> inMemoryResults = new ArrayList<>();
+    private final List<SearchItem> contactResults = new ArrayList<>();
+    private final List<SearchItem> fileResults = new ArrayList<>();
+    private final List<SearchItem> displayedResults = new ArrayList<>();
+
+    private ResultAdapter adapter;
+    private String currentQuery = "";
+    private Runnable pendingIoTask;
+    private boolean isClosing = false;
+    private boolean isFetchingIo = false;
+
+    private SpeechRecognizer speechRecognizer;
+    private boolean isListening = false;
+    private boolean forceSystemRecognizer = false;
+    private boolean isUpdatingFromVoice = false;
+    private static final String DEFAULT_HINT = "Search iPhone-style: apps, settings, contacts...";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_spotlight);
+
+        spotlightBackdrop = findViewById(R.id.spotlight_backdrop);
+        spotlightPanel = findViewById(R.id.spotlight_panel);
+        searchBarPill = findViewById(R.id.search_bar_pill);
+        searchInput = findViewById(R.id.search_input);
+        btnClear = findViewById(R.id.btn_clear);
+        btnMic = findViewById(R.id.btn_mic);
+        contactsBanner = findViewById(R.id.contacts_perm_banner);
+        filesBanner = findViewById(R.id.files_perm_banner);
+        resultsList = findViewById(R.id.results_list);
+        googleFallbackCard = findViewById(R.id.google_fallback_card);
+        googleFallbackTitle = findViewById(R.id.google_fallback_title);
+        googleFallbackSubtitle = findViewById(R.id.google_fallback_subtitle);
+
+        adapter = new ResultAdapter();
+        resultsList.setAdapter(adapter);
+
+        findViewById(R.id.btn_cancel).setOnClickListener(v -> finish());
+        findViewById(R.id.spotlight_backdrop).setOnClickListener(v -> finish());
+        btnClear.setOnClickListener(v -> searchInput.setText(""));
+        btnMic.setOnClickListener(v -> toggleVoiceSearch());
+
+        contactsBanner.setOnClickListener(v ->
+                requestPermissions(new String[]{Manifest.permission.READ_CONTACTS}, REQ_CONTACTS));
+        filesBanner.setOnClickListener(v -> requestFileAccess());
+        googleFallbackCard.setOnClickListener(v -> {
+            if (!isFetchingIo) openGoogleSearch(currentQuery);
+        });
+
+        resultsList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < displayedResults.size()) {
+                launchSearchItem(displayedResults.get(position));
+            }
+        });
+
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH
+                    || actionId == EditorInfo.IME_ACTION_GO
+                    || actionId == EditorInfo.IME_ACTION_DONE
+                    || actionId == EditorInfo.IME_ACTION_SEND
+                    || actionId == EditorInfo.IME_NULL
+                    || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) {
+                    launchTopMatch();
+                }
+                return true;
+            }
+            return false;
+        });
+
+        searchInput.setOnKeyListener((v, keyCode, event) -> {
+            if ((keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+                    && event.getAction() == KeyEvent.ACTION_DOWN) {
+                launchTopMatch();
+                return true;
+            }
+            return false;
+        });
+
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (!isUpdatingFromVoice && isListening) {
+                    cancelVoiceSearch();
+                }
+                currentQuery = s.toString().trim();
+                btnClear.setVisibility(currentQuery.isEmpty() ? View.GONE : View.VISIBLE);
+                onQueryChanged(currentQuery);
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {}
+        });
+
+        ensureIndexesLoaded();
+        updatePermissionBanners();
+        playFastPopIn();
+        focusKeyboard();
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            mainHandler.post(this::startVoiceSearch);
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updatePermissionBanners();
+        focusKeyboard();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !isClosing) {
+            focusKeyboard();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (pendingIoTask != null) {
+            mainHandler.removeCallbacks(pendingIoTask);
+        }
+        destroySpeechRecognizer();
+        iconCache.evictAll();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        isClosing = false;
+        if (searchInput != null) {
+            isUpdatingFromVoice = true;
+            searchInput.setText("");
+            isUpdatingFromVoice = false;
+            playFastPopIn();
+            focusKeyboard();
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                mainHandler.post(this::startVoiceSearch);
+            }
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        finish();
+    }
+
+    @Override
+    public void finish() {
+        if (isClosing || spotlightPanel == null) {
+            super.finish();
+            overridePendingTransition(0, 0);
+            return;
+        }
+        isClosing = true;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchInput != null) {
+            imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        }
+        float offsetY = -20f * getResources().getDisplayMetrics().density;
+        spotlightPanel.animate().cancel();
+        spotlightPanel.animate()
+                .alpha(0f)
+                .scaleX(0.92f)
+                .scaleY(0.88f)
+                .translationY(offsetY)
+                .setDuration(90)
+                .setInterpolator(new AccelerateInterpolator(1.8f))
+                .withEndAction(() -> {
+                    SpotlightActivity.super.finish();
+                    overridePendingTransition(0, 0);
+                })
+                .start();
+    }
+
+    private void playFastPopIn() {
+        if (spotlightBackdrop == null || spotlightPanel == null) return;
+        Rect src = getIntent() != null ? getIntent().getSourceBounds() : null;
+        int topPad = (int) (36f * getResources().getDisplayMetrics().density);
+        int sidePad = (int) (14f * getResources().getDisplayMetrics().density);
+        if (src != null) {
+            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            int statusBarH = resId > 0 ? getResources().getDimensionPixelSize(resId) : 0;
+            topPad = Math.max(statusBarH, src.top);
+        }
+        spotlightBackdrop.setPadding(sidePad, topPad, sidePad, spotlightBackdrop.getPaddingBottom());
+
+        float offsetY = -20f * getResources().getDisplayMetrics().density;
+        spotlightPanel.post(() -> {
+            float pivotX = (src != null) ? src.centerX() - spotlightPanel.getLeft() : spotlightPanel.getWidth() * 0.5f;
+            if (pivotX < 0 || pivotX > spotlightPanel.getWidth()) {
+                pivotX = spotlightPanel.getWidth() * 0.5f;
+            }
+            spotlightPanel.setPivotX(pivotX);
+            spotlightPanel.setPivotY(0f);
+            spotlightPanel.setAlpha(0f);
+            spotlightPanel.setScaleX(0.92f);
+            spotlightPanel.setScaleY(0.88f);
+            spotlightPanel.setTranslationY(offsetY);
+            spotlightPanel.animate().cancel();
+            spotlightPanel.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .translationY(0f)
+                    .setDuration(120)
+                    .setInterpolator(new DecelerateInterpolator(2.0f))
+                    .start();
+        });
+    }
+
+    private void toggleVoiceSearch() {
+        if (isListening) {
+            stopVoiceSearch();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+            return;
+        }
+        startVoiceSearch();
+    }
+
+    private void prewarmSpeechRecognizer() {
+        if (isClosing || speechRecognizer != null) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return;
+        try {
+            ensureRecognizerCreated();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void ensureRecognizerCreated() {
+        if (speechRecognizer != null) return;
+        final boolean usingOnDevice = !forceSystemRecognizer
+                && Build.VERSION.SDK_INT >= 31
+                && SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
+        if (usingOnDevice) {
+            speechRecognizer = SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+        } else {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        }
+        speechRecognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) { setListeningUi(true); }
+            @Override public void onBeginningOfSpeech() {}
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() { setListeningUi(false); }
+            @Override public void onEvent(int eventType, Bundle params) {}
+
+            @Override
+            public void onError(int error) {
+                setListeningUi(false);
+                if (usingOnDevice && error != SpeechRecognizer.ERROR_NO_MATCH
+                        && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    forceSystemRecognizer = true;
+                    destroySpeechRecognizer();
+                    startVoiceSearch();
+                    return;
+                }
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    Toast.makeText(SpotlightActivity.this, "Didn't catch that", Toast.LENGTH_SHORT).show();
+                } else if (error != 5 /* ERROR_CLIENT */) {
+                    Toast.makeText(SpotlightActivity.this, "Voice error (" + error + ")", Toast.LENGTH_SHORT).show();
+                }
+            }
+
+            @Override
+            public void onPartialResults(Bundle partialResults) {
+                applyVoiceBundle(partialResults);
+            }
+
+            @Override
+            public void onResults(Bundle results) {
+                setListeningUi(false);
+                applyVoiceBundle(results);
+            }
+        });
+    }
+
+    private void startVoiceSearch() {
+        setListeningUi(true);
+        try {
+            ensureRecognizerCreated();
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            speechRecognizer.startListening(intent);
+        } catch (Exception e) {
+            setListeningUi(false);
+            Toast.makeText(this, "Voice recognition unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void applyVoiceBundle(Bundle bundle) {
+        if (bundle == null) return;
+        ArrayList<String> matches = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (matches != null && !matches.isEmpty()) {
+            String spoken = matches.get(0);
+            if (spoken != null && !spoken.trim().isEmpty()) {
+                isUpdatingFromVoice = true;
+                searchInput.setText(spoken.trim());
+                searchInput.setSelection(searchInput.getText().length());
+                isUpdatingFromVoice = false;
+            }
+        }
+    }
+
+    private void cancelVoiceSearch() {
+        setListeningUi(false);
+        if (speechRecognizer != null) {
+            try {
+                speechRecognizer.cancel();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void stopVoiceSearch() {
+        setListeningUi(false);
+        if (speechRecognizer != null) {
+            try {
+                speechRecognizer.stopListening();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void setListeningUi(boolean listening) {
+        isListening = listening;
+        if (btnMic != null) {
+            btnMic.setColorFilter(listening ? 0xFFE5A96D : 0xFFE8DDD3);
+            btnMic.setAlpha(listening ? 1.0f : 0.85f);
+        }
+        if (searchInput != null) {
+            searchInput.setHint(listening ? "Listening (on-device)..." : DEFAULT_HINT);
+        }
+    }
+
+    private void destroySpeechRecognizer() {
+        isListening = false;
+        if (speechRecognizer != null) {
+            try {
+                speechRecognizer.destroy();
+            } catch (Exception ignored) {
+            }
+            speechRecognizer = null;
+        }
+    }
+
+    private void focusKeyboard() {
+        searchInput.requestFocus();
+        searchInput.post(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private void requestFileAccess() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_MEDIA);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        updatePermissionBanners();
+        if (requestCode == REQ_AUDIO && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            startVoiceSearch();
+            return;
+        }
+        onQueryChanged(currentQuery);
+    }
+
+    private void updatePermissionBanners() {
+        boolean hasContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        contactsBanner.setVisibility(hasContacts ? View.GONE : View.VISIBLE);
+
+        boolean hasFiles = (Build.VERSION.SDK_INT >= 30)
+                ? Environment.isExternalStorageManager()
+                : checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        filesBanner.setVisibility(hasFiles ? View.GONE : View.VISIBLE);
+    }
+
+    public static void prewarmIndexes(Context appCtx) {
+        final Context ctx = appCtx.getApplicationContext();
+        IO_EXECUTOR.execute(() -> {
+            if (sRecentFolders == null) sRecentFolders = loadRecentFoldersStatic(ctx);
+            if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(ctx);
+            if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
+            if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
+            if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
+            if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
+        });
+    }
+
+    private void ensureIndexesLoaded() {
+        if (sRecentFolders == null) sRecentFolders = loadRecentFoldersStatic(this);
+        if (sRecentItems == null) sRecentItems = loadRecentItemsStatic(this);
+        if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
+        if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
+        if (sSettingIndex == null || sAppIndex == null) {
+            IO_EXECUTOR.execute(() -> {
+                if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(getPackageManager());
+                if (sAppIndex == null) sAppIndex = buildAppIndexStatic(this);
+                if (!currentQuery.isEmpty()) {
+                    mainHandler.post(() -> onQueryChanged(currentQuery));
+                }
+            });
+        }
+    }
+
+    private static List<AppEntry> buildAppIndexStatic(Context ctx) {
+        PackageManager pm = ctx.getPackageManager();
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+        mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> infos = pm.queryIntentActivities(mainIntent, 0);
+        String selfPkg = ctx.getPackageName();
+        List<AppEntry> list = new ArrayList<>(infos.size());
+        for (ResolveInfo info : infos) {
+            String pkg = info.activityInfo.packageName;
+            if (selfPkg.equals(pkg)) continue;
+            Intent launch = pm.getLaunchIntentForPackage(pkg);
+            if (launch == null) continue;
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            list.add(new AppEntry(info.loadLabel(pm).toString(), pkg, launch));
+        }
+        Collections.sort(list, Comparator.comparing(a -> a.titleLower));
+        return list;
+    }
+
+    private static List<SettingEntry> buildSettingShortcutsStatic(PackageManager pm) {
+        List<SettingEntry> list = new ArrayList<>(56);
+
+        // Connectivity & Network
+        addVerifiedSetting(pm, list, "Wi-Fi", "Wireless network & saved networks", Settings.ACTION_WIFI_SETTINGS);
+        addVerifiedSetting(pm, list, "Bluetooth", "Paired devices & audio", Settings.ACTION_BLUETOOTH_SETTINGS);
+        addVerifiedSetting(pm, list, "Airplane Mode", "Wireless & network radios", Settings.ACTION_AIRPLANE_MODE_SETTINGS);
+        addVerifiedSetting(pm, list, "Mobile Network & SIM", "SIM cards, 5G, roaming", Settings.ACTION_NETWORK_OPERATOR_SETTINGS);
+        addVerifiedSetting(pm, list, "APN & Access Points", "Carrier APN settings", Settings.ACTION_APN_SETTINGS);
+        addVerifiedSetting(pm, list, "Data Usage", "Mobile & Wi-Fi data stats", "android.settings.DATA_USAGE_SETTINGS");
+        addVerifiedSetting(pm, list, "Data Saver", "Restrict background data", "android.settings.DATA_SAVER_SETTINGS");
+        addVerifiedSetting(pm, list, "VPN", "VPN profiles & private connections", Settings.ACTION_VPN_SETTINGS);
+        addVerifiedSetting(pm, list, "Hotspot & Tethering", "Portable hotspot & USB tethering", "android.settings.TETHER_SETTINGS");
+        addVerifiedSetting(pm, list, "NFC & Contactless", "NFC payments & Android Beam", Settings.ACTION_NFC_SETTINGS);
+        addVerifiedSetting(pm, list, "Cast & Wireless Display", "Screen mirroring", Settings.ACTION_CAST_SETTINGS);
+        addVerifiedSetting(pm, list, "Wireless & Private DNS", "Network & internet", Settings.ACTION_WIRELESS_SETTINGS);
+
+        // Display & Appearance
+        addVerifiedSetting(pm, list, "Display & Brightness", "Refresh rate, reading mode, color", Settings.ACTION_DISPLAY_SETTINGS);
+        addVerifiedSetting(pm, list, "Dark Mode", "Dark theme & schedule", "android.settings.DARK_THEME_SETTINGS");
+        addVerifiedSetting(pm, list, "Adaptive Brightness", "Auto brightness", "android.settings.ADAPTIVE_BRIGHTNESS_SETTINGS");
+        addVerifiedSetting(pm, list, "Auto-Rotate Screen", "Screen orientation", "android.settings.AUTO_ROTATE_SETTINGS");
+        addVerifiedSetting(pm, list, "Always-On / Screen Saver", "Daydream & ambient display", Settings.ACTION_DREAM_SETTINGS);
+        addVerifiedSetting(pm, list, "Home Screen & Default Launcher", "Launcher & home settings", Settings.ACTION_HOME_SETTINGS);
+
+        // Sound, Notifications & DND
+        addVerifiedSetting(pm, list, "Sound & Vibration", "Volume, ringtone, haptics", Settings.ACTION_SOUND_SETTINGS);
+        addVerifiedSetting(pm, list, "Do Not Disturb", "Zen mode & silence rules", "android.settings.ZEN_MODE_SETTINGS");
+        addVerifiedSetting(pm, list, "App Notifications", "All apps notification toggles", Settings.ACTION_ALL_APPS_NOTIFICATION_SETTINGS);
+        addVerifiedSetting(pm, list, "Notification Access", "Notification listeners", Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+
+        // Battery & Storage
+        addVerifiedSetting(pm, list, "Battery", "Power usage & stats", Intent.ACTION_POWER_USAGE_SUMMARY);
+        addVerifiedSetting(pm, list, "Battery Saver", "Power saving mode", Settings.ACTION_BATTERY_SAVER_SETTINGS);
+        addVerifiedSetting(pm, list, "Battery Optimization", "Unrestricted background apps", Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        addVerifiedSetting(pm, list, "Storage", "Internal storage & space", Settings.ACTION_INTERNAL_STORAGE_SETTINGS);
+
+        // Apps & Permissions
+        addVerifiedSetting(pm, list, "Apps", "Installed applications", Settings.ACTION_APPLICATION_SETTINGS);
+        addVerifiedSetting(pm, list, "Manage All Apps", "App info, clear cache, uninstall", Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS);
+        addVerifiedSetting(pm, list, "Default Apps", "Default browser, dialer, launcher", Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS);
+        addVerifiedSetting(pm, list, "Cloned Apps / Dual Apps", "Dual app instances", "android.settings.MANAGE_CLONED_APPS_SETTINGS");
+        addVerifiedSetting(pm, list, "Display Over Other Apps", "Overlay / floating window permission", Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+        addVerifiedSetting(pm, list, "Install Unknown Apps", "Sideload APK permissions", Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES);
+        addVerifiedSetting(pm, list, "All Files Access", "Storage manager permissions", Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
+        addVerifiedSetting(pm, list, "Usage Access", "Apps with usage data access", Settings.ACTION_USAGE_ACCESS_SETTINGS);
+        addVerifiedSetting(pm, list, "Modify System Settings", "Write system settings access", Settings.ACTION_MANAGE_WRITE_SETTINGS);
+
+        // Security, Biometrics & Privacy
+        addVerifiedSetting(pm, list, "Security & Privacy", "Lock screen & encryption", Settings.ACTION_SECURITY_SETTINGS);
+        addVerifiedSetting(pm, list, "Privacy", "Permissions & privacy dashboard", Settings.ACTION_PRIVACY_SETTINGS);
+        addVerifiedSetting(pm, list, "Lock Screen", "Screen lock, PIN, pattern", "android.settings.LOCK_SCREEN_SETTINGS");
+        addVerifiedSetting(pm, list, "Fingerprint", "Fingerprint unlock & enrolled fingers", "android.settings.FINGERPRINT_SETTINGS");
+        addVerifiedSetting(pm, list, "Face Unlock", "Face recognition settings", "android.settings.FACE_SETTINGS");
+        addVerifiedSetting(pm, list, "Location & GPS", "App location access", Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+
+        // System, Accessibility & Accounts
+        addVerifiedSetting(pm, list, "Accessibility", "TalkBack, display size, captions", Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        addVerifiedSetting(pm, list, "Color & Motion", "Color correction & remove animations", "android.settings.ACCESSIBILITY_COLOR_MOTION_SETTINGS");
+        addVerifiedSetting(pm, list, "Color Inversion", "Invert display colors", "android.settings.COLOR_INVERSION_SETTINGS");
+        addVerifiedSetting(pm, list, "One-Handed Mode", "One-handed gesture settings", "android.settings.action.ONE_HANDED_SETTINGS");
+        addVerifiedSetting(pm, list, "Languages & Input", "System language & spell checker", Settings.ACTION_INPUT_METHOD_SETTINGS);
+        addVerifiedSetting(pm, list, "Locale & Languages", "App & system languages", Settings.ACTION_LOCALE_SETTINGS);
+        addVerifiedSetting(pm, list, "Date & Time", "Time zone, 24-hour format", Settings.ACTION_DATE_SETTINGS);
+        addVerifiedSetting(pm, list, "Accounts & Sync", "Google, Xiaomi & auto-sync", Settings.ACTION_SYNC_SETTINGS);
+        addVerifiedSetting(pm, list, "Add Account", "Sign in to a new account", "android.settings.ADD_ACCOUNT_SETTINGS");
+        addVerifiedSetting(pm, list, "Backup & Reset", "Factory reset & backup", Settings.ACTION_PRIVACY_SETTINGS);
+        addVerifiedSetting(pm, list, "Printing", "Print services", Settings.ACTION_PRINT_SETTINGS);
+        addVerifiedSetting(pm, list, "Device Name", "Rename your phone", "android.settings.DEVICE_NAME_EDIT");
+        addVerifiedSetting(pm, list, "About Phone", "HyperOS version, specs, IMEI", Settings.ACTION_DEVICE_INFO_SETTINGS);
+        addVerifiedSetting(pm, list, "Developer Options", "USB debugging & animation scales", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+        addVerifiedSetting(pm, list, "System Settings", "All device settings", Settings.ACTION_SETTINGS);
+        addVerifiedSetting(pm, list, "Clock & Alarms", "Alarms, timer & stopwatch", AlarmClock.ACTION_SHOW_ALARMS);
+
+        return list;
+    }
+
+    private static void addVerifiedSetting(PackageManager pm, List<SettingEntry> list, String title, String subtitle, String action) {
+        Intent test = new Intent(action);
+        if (pm.resolveActivity(test, 0) != null) {
+            list.add(new SettingEntry(title, subtitle, action));
+        }
+    }
+
+    private void onQueryChanged(String query) {
+        if (pendingIoTask != null) {
+            mainHandler.removeCallbacks(pendingIoTask);
+        }
+        final int seq = querySeq.incrementAndGet();
+
+        inMemoryResults.clear();
+        contactResults.clear();
+        fileResults.clear();
+
+        if (query.isEmpty()) {
+            isFetchingIo = false;
+            displayedResults.clear();
+            resultsList.setVisibility(View.GONE);
+            googleFallbackCard.setVisibility(View.GONE);
+            adapter.notifyDataSetChanged();
+            return;
+        }
+
+        // Stage 1 (0 ms, instant on UI thread): Check query cache first, else Math + Apps + Recent + Settings
+        String qLower = query.toLowerCase(Locale.ROOT);
+        List<String> qVariants = expandNumberVariants(qLower);
+
+        List<SearchItem> cached = sQueryCache.get(qLower);
+        if (cached != null) {
+            inMemoryResults.addAll(cached);
+        } else {
+            Set<String> seenKeys = new HashSet<>();
+
+            String mathResult = tryEvalMath(query);
+            if (mathResult != null) {
+                SearchItem calc = new SearchItem();
+                calc.title = "= " + mathResult;
+                calc.subtitle = query;
+                calc.badge = "Calc";
+                calc.iconResId = R.drawable.ic_calc;
+                calc.score = 0;
+                inMemoryResults.add(calc);
+            }
+
+            // 1. TOP PRIORITY: Apps (categoryWeight = 100)
+            List<AppEntry> apps = sAppIndex;
+            if (apps != null) {
+                for (AppEntry app : apps) {
+                    int s = scoreMatchVariants(app.titleLower, app.initials, qVariants);
+                    if (s >= 0) {
+                        SearchItem item = new SearchItem();
+                        item.title = app.title;
+                        item.subtitle = "Application";
+                        item.badge = "App";
+                        item.appPackage = app.packageName;
+                        item.intent = app.launchIntent;
+                        int learned = getLearnedBoost(qLower, app.titleLower, "App");
+                        item.score = computeRankScore(s, 100, learned);
+                        inMemoryResults.add(item);
+                        seenKeys.add(app.titleLower + "|App");
+                    }
+                }
+            }
+
+            // 2. SETTINGS (categoryWeight = 300; Contacts sit at 200 in Stage 2)
+            List<SettingEntry> settings = sSettingIndex;
+            if (settings != null) {
+                for (SettingEntry st : settings) {
+                    if (seenKeys.contains(st.titleLower + "|Setting")) continue;
+                    int s = scoreMatchVariants(st.titleLower, st.initials, qVariants);
+                    if (s < 0) {
+                        int subScore = scoreMatchVariants(st.subtitleLower, "", qVariants);
+                        if (subScore >= 0) s = 2 + subScore;
+                    }
+                    if (s >= 0) {
+                        SearchItem item = new SearchItem();
+                        item.title = st.title;
+                        item.subtitle = st.subtitle;
+                        item.badge = "Setting";
+                        item.iconResId = R.drawable.ic_setting;
+                        item.intent = st.intent;
+                        int learned = getLearnedBoost(qLower, st.titleLower, "Setting");
+                        item.score = computeRankScore(s, 300, learned);
+                        inMemoryResults.add(item);
+                        seenKeys.add(st.titleLower + "|Setting");
+                    }
+                }
+            }
+
+            // 3. RECENTLY OPENED NON-APP ITEMS (400+ for recent files/things)
+            List<RecentEntry> recents = sRecentItems;
+            if (recents != null) {
+                for (int i = 0; i < recents.size(); i++) {
+                    RecentEntry r = recents.get(i);
+                    if (seenKeys.contains(r.titleLower + "|" + r.badge)) continue;
+                    int s = scoreMatchVariants(r.titleLower, r.initials, qVariants);
+                    if (s < 0 && !r.queryLower.isEmpty()) {
+                        s = scoreMatchVariants(r.queryLower, "", qVariants);
+                    }
+                    if (s >= 0) {
+                        try {
+                            Intent intent = Intent.parseUri(r.intentUri, Intent.URI_INTENT_SCHEME);
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            SearchItem item = new SearchItem();
+                            item.title = r.title;
+                            item.subtitle = r.subtitle;
+                            item.badge = r.badge.isEmpty() ? "Recent" : r.badge;
+                            item.appPackage = r.appPackage;
+                            item.folderKey = r.folderKey;
+                            item.iconResId = pickIconForRecent(r.badge, r.title);
+                            item.intent = intent;
+                            int learned = getLearnedBoost(qLower, r.titleLower, item.badge);
+                            int catWeight = "Contact".equals(item.badge) ? 200 : (400 + i * 5);
+                            item.score = computeRankScore(s, catWeight, learned);
+                            inMemoryResults.add(item);
+                            seenKeys.add(r.titleLower + "|" + item.badge);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+
+            if (!inMemoryResults.isEmpty()) {
+                sQueryCache.put(qLower, new ArrayList<>(inMemoryResults));
+            }
+        }
+
+        isFetchingIo = true;
+        rebuildAndRender(query);
+
+        // Stage 2 (parallel Contacts + Storage Files, streamed as each finishes)
+        final boolean searchContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        final AtomicInteger remainingTasks = new AtomicInteger(searchContacts ? 2 : 1);
+
+        pendingIoTask = () -> {
+            if (seq != querySeq.get()) return;
+            if (searchContacts) {
+                IO_EXECUTOR.execute(() -> {
+                    if (seq != querySeq.get()) return;
+                    List<SearchItem> contacts = queryContacts(query, qLower, qVariants, 6);
+                    mainHandler.post(() -> {
+                        if (seq != querySeq.get()) return;
+                        contactResults.clear();
+                        contactResults.addAll(contacts);
+                        if (remainingTasks.decrementAndGet() == 0) {
+                            isFetchingIo = false;
+                        }
+                        rebuildAndRender(query);
+                    });
+                });
+            }
+            IO_EXECUTOR.execute(() -> {
+                if (seq != querySeq.get()) return;
+                List<SearchItem> files = queryStorageFiles(query, qLower, qVariants, 6);
+                mainHandler.post(() -> {
+                    if (seq != querySeq.get()) return;
+                    fileResults.clear();
+                    fileResults.addAll(files);
+                    if (remainingTasks.decrementAndGet() == 0) {
+                        isFetchingIo = false;
+                    }
+                    rebuildAndRender(query);
+                });
+            });
+        };
+        mainHandler.postDelayed(pendingIoTask, 25);
+    }
+
+    private void rebuildAndRender(String query) {
+        List<SearchItem> merged = new ArrayList<>(
+                inMemoryResults.size() + contactResults.size() + fileResults.size() + 1);
+        Set<String> seen = new HashSet<>(inMemoryResults.size() * 2);
+        for (SearchItem item : inMemoryResults) {
+            merged.add(item);
+            seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge);
+        }
+        for (SearchItem item : contactResults) {
+            if (seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge)) {
+                merged.add(item);
+            }
+        }
+        for (SearchItem item : fileResults) {
+            String key = item.title.toLowerCase(Locale.ROOT) + "|File";
+            String recentKey = item.title.toLowerCase(Locale.ROOT) + "|Recent";
+            if (!seen.contains(key) && !seen.contains(recentKey)) {
+                seen.add(key);
+                merged.add(item);
+            }
+        }
+
+        Collections.sort(merged, Comparator.comparingInt(a -> a.score));
+        if (merged.size() > MAX_RESULTS) {
+            merged.subList(MAX_RESULTS, merged.size()).clear();
+        }
+
+        displayedResults.clear();
+        displayedResults.addAll(merged);
+
+        if (displayedResults.isEmpty()) {
+            resultsList.setVisibility(View.GONE);
+            if (isFetchingIo) {
+                googleFallbackTitle.setText("Fetching results...");
+                googleFallbackSubtitle.setText("Searching contacts & storage for \"" + query + "\"");
+            } else {
+                googleFallbackTitle.setText("No on-device results for \"" + query + "\"");
+                googleFallbackSubtitle.setText("Tap to search Google for \"" + query + "\"");
+            }
+            googleFallbackCard.setVisibility(View.VISIBLE);
+        } else {
+            if (isFetchingIo) {
+                SearchItem fetching = new SearchItem();
+                fetching.title = "Fetching more results...";
+                fetching.subtitle = "Checking contacts & storage";
+                fetching.badge = "...";
+                fetching.iconResId = R.drawable.ic_search;
+                fetching.score = 999;
+                displayedResults.add(fetching);
+            } else {
+                SearchItem web = new SearchItem();
+                web.title = "Search Google for \"" + query + "\"";
+                web.subtitle = "Open in browser";
+                web.badge = "Web";
+                web.icon = getDrawable(R.drawable.ic_web);
+                web.intent = buildGoogleIntent(query);
+                web.score = 999;
+                displayedResults.add(web);
+            }
+
+            googleFallbackCard.setVisibility(View.GONE);
+            resultsList.setVisibility(View.VISIBLE);
+        }
+        adapter.notifyDataSetChanged();
+    }
+
+    /**
+     * Two-tier score: match quality tier dominates (exact/prefix -> substring -> initials -> fuzzy),
+     * then category priority (1: Apps 100, 2: Contacts 200, 3: Settings 300, 4: Recent/Files 400+),
+     * refined by learned usage boost.
+     */
+    private static int computeRankScore(int matchRank, int categoryWeight, int learnedBoost) {
+        int tier;
+        if (matchRank <= 1) tier = 0;
+        else if (matchRank == 2) tier = 1;
+        else if (matchRank == 3) tier = 2;
+        else tier = 3;
+        return Math.max(1, tier * 1000 + categoryWeight - Math.min(80, learnedBoost));
+    }
+
+    /**
+     * Returns match rank (0=best, -1=no match), handling spaces/separators/compact names
+     * (e.g. "offer letter" matches "hclofferletter", "offer_letter.pdf", etc.).
+     */
+    private static int scoreMatch(String targetLower, String initials, String qLower) {
+        if (targetLower.startsWith(qLower)) return 0;
+        String targetCompact = stripSeparators(targetLower);
+        String qCompact = stripSeparators(qLower);
+        if (!qCompact.isEmpty() && targetCompact.startsWith(qCompact)) return 0;
+
+        if (targetLower.contains(" " + qLower)) return 1;
+        if (targetLower.contains(qLower) || (!qCompact.isEmpty() && targetCompact.contains(qCompact))) return 2;
+
+        // Multi-token match (all words present in target, even in different order or glued together)
+        if (qLower.indexOf(' ') >= 0) {
+            String[] tokens = qLower.trim().split("\\s+");
+            boolean allFound = true;
+            for (String tok : tokens) {
+                if (!tok.isEmpty() && !targetCompact.contains(stripSeparators(tok))) {
+                    allFound = false;
+                    break;
+                }
+            }
+            if (allFound) return 2;
+        }
+
+        if (!qCompact.isEmpty() && initials.startsWith(qCompact)) return 3;
+        if (qCompact.length() >= 2 && isSubsequence(targetCompact, qCompact)) return 4;
+        return -1;
+    }
+
+    private static String stripSeparators(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != ' ' && c != '_' && c != '-' && c != '.') {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean isSubsequence(String target, String query) {
+        int qi = 0;
+        int qLen = query.length();
+        for (int ti = 0; ti < target.length() && qi < qLen; ti++) {
+            if (target.charAt(ti) == query.charAt(qi)) {
+                qi++;
+            }
+        }
+        return qi == qLen;
+    }
+
+    private static String extractInitials(String lower) {
+        StringBuilder sb = new StringBuilder();
+        boolean takeNext = true;
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (c == ' ' || c == '-' || c == '_') {
+                takeNext = true;
+            } else if (takeNext) {
+                sb.append(c);
+                takeNext = false;
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String buildLikePattern(String query) {
+        String trimmed = query.trim();
+        // Multi-word or separator query: "offer letter" -> "%offer%letter%"
+        if (trimmed.contains(" ") || trimmed.contains("_") || trimmed.contains("-")) {
+            String[] parts = trimmed.split("[\\s_\\-]+");
+            StringBuilder sb = new StringBuilder("%");
+            for (String p : parts) {
+                if (!p.isEmpty()) {
+                    sb.append(p).append('%');
+                }
+            }
+            return sb.toString();
+        }
+        // Short single token: "rsm" -> "%r%s%m%"
+        if (trimmed.length() >= 2 && trimmed.length() <= 6 && !trimmed.contains("%") && !trimmed.contains("_")) {
+            StringBuilder sb = new StringBuilder("%");
+            for (int i = 0; i < trimmed.length(); i++) {
+                sb.append(trimmed.charAt(i)).append('%');
+            }
+            return sb.toString();
+        }
+        return "%" + trimmed + "%";
+    }
+
+    private static List<String> expandNumberVariants(String qLower) {
+        List<String> variants = new ArrayList<>(3);
+        variants.add(qLower);
+
+        StringBuilder digitToWord = new StringBuilder();
+        StringBuilder wordToDigit = new StringBuilder();
+        String[] tokens = qLower.split("\\s+");
+        boolean hasD2W = false;
+        boolean hasW2D = false;
+
+        for (int i = 0; i < tokens.length; i++) {
+            String tok = tokens[i];
+            String w = null;
+            String d = null;
+            for (String[] pair : NUM_PAIRS) {
+                if (pair[0].equals(tok)) { w = pair[1]; break; }
+                if (pair[1].equals(tok)) { d = pair[0]; break; }
+            }
+            if (i > 0) {
+                digitToWord.append(' ');
+                wordToDigit.append(' ');
+            }
+            if (w != null) { digitToWord.append(w); hasD2W = true; } else { digitToWord.append(tok); }
+            if (d != null) { wordToDigit.append(d); hasW2D = true; } else { wordToDigit.append(tok); }
+        }
+        if (hasD2W) variants.add(digitToWord.toString());
+        if (hasW2D) variants.add(wordToDigit.toString());
+
+        // Also handle inline glued words like "oneplus" <-> "1plus" or "file1" <-> "fileone"
+        String gluedD2W = qLower;
+        String gluedW2D = qLower;
+        for (String[] pair : NUM_PAIRS) {
+            if (pair[0].length() == 1 && gluedD2W.contains(pair[0])) {
+                gluedD2W = gluedD2W.replace(pair[0], pair[1]);
+            }
+            if (gluedW2D.contains(pair[1])) {
+                gluedW2D = gluedW2D.replace(pair[1], pair[0]);
+            }
+        }
+        if (!variants.contains(gluedD2W)) variants.add(gluedD2W);
+        if (!variants.contains(gluedW2D)) variants.add(gluedW2D);
+        return variants;
+    }
+
+    private static int scoreMatchVariants(String targetLower, String initials, List<String> qVariants) {
+        int best = -1;
+        for (int i = 0; i < qVariants.size(); i++) {
+            int s = scoreMatch(targetLower, initials, qVariants.get(i));
+            if (s >= 0 && (best < 0 || s < best)) {
+                best = s;
+                if (best == 0) return 0;
+            }
+        }
+        return best;
+    }
+
+    private static String stripDigitsAndSpaces(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private List<SearchItem> queryContacts(String query, String qLower, List<String> qVariants, int limit) {
+        List<SearchItem> out = new ArrayList<>();
+        Set<String> seenContacts = new HashSet<>();
+        Cursor c = null;
+        try {
+            // Build OR clause across number-word variants + phone number (including stripped digits)
+            StringBuilder where = new StringBuilder();
+            List<String> args = new ArrayList<>();
+            for (String v : qVariants) {
+                if (where.length() > 0) where.append(" OR ");
+                where.append(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME).append(" LIKE ?");
+                args.add(buildLikePattern(v));
+            }
+            String digitsOnly = stripDigitsAndSpaces(query);
+            if (!digitsOnly.isEmpty()) {
+                where.append(" OR ").append(ContactsContract.CommonDataKinds.Phone.NUMBER).append(" LIKE ?");
+                args.add(buildLikePattern(digitsOnly));
+            } else {
+                where.append(" OR ").append(ContactsContract.CommonDataKinds.Phone.NUMBER).append(" LIKE ?");
+                args.add("%" + query + "%");
+            }
+
+            c = getContentResolver().query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    new String[]{
+                            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                    },
+                    where.toString(),
+                    args.toArray(new String[0]),
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
+            );
+            if (c != null) {
+                while (c.moveToNext() && out.size() < limit * 3) {
+                    long contactId = c.getLong(0);
+                    String name = c.getString(1);
+                    String number = c.getString(2);
+                    if (name == null) continue;
+                    String numDigits = stripDigitsAndSpaces(number);
+                    String dedupeKey = contactId + "|" + numDigits;
+                    if (!seenContacts.add(dedupeKey)) continue;
+
+                    String nameLower = name.toLowerCase(Locale.ROOT);
+                    int s = scoreMatchVariants(nameLower, extractInitials(nameLower), qVariants);
+                    if (s < 0 && !digitsOnly.isEmpty() && numDigits.contains(digitsOnly)) {
+                        s = numDigits.startsWith(digitsOnly) ? 1 : 2;
+                    }
+                    if (s < 0) s = 4;
+
+                    SearchItem item = new SearchItem();
+                    item.title = name;
+                    item.subtitle = number != null ? number : "";
+                    item.badge = "Contact";
+                    item.iconResId = R.drawable.ic_contact;
+                    item.intent = new Intent(Intent.ACTION_VIEW,
+                            Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, String.valueOf(contactId)));
+                    item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    item.score = computeRankScore(s, 200, getLearnedBoost(qLower, nameLower, "Contact"));
+                    out.add(item);
+                }
+            }
+            Collections.sort(out, Comparator.comparingInt(a -> a.score));
+            if (out.size() > limit) {
+                out.subList(limit, out.size()).clear();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    private List<SearchItem> queryStorageFiles(String query, String qLower, List<String> qVariants, int limit) {
+        List<SearchItem> out = new ArrayList<>();
+        Cursor c = null;
+        final int queryLimit = 24;
+        try {
+            Uri filesUri = MediaStore.Files.getContentUri("external");
+            String[] projection = new String[]{
+                    MediaStore.Files.FileColumns._ID,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.MIME_TYPE,
+                    MediaStore.Files.FileColumns.RELATIVE_PATH,
+                    MediaStore.Files.FileColumns.DATA
+            };
+            StringBuilder nameOr = new StringBuilder("(");
+            List<String> selArgsList = new ArrayList<>();
+            for (int i = 0; i < qVariants.size(); i++) {
+                if (i > 0) nameOr.append(" OR ");
+                nameOr.append(MediaStore.Files.FileColumns.DISPLAY_NAME).append(" LIKE ?");
+                selArgsList.add(buildLikePattern(qVariants.get(i)));
+            }
+            nameOr.append(") AND ").append(MediaStore.Files.FileColumns.MIME_TYPE).append(" IS NOT NULL");
+            String selection = nameOr.toString();
+            String[] selArgs = selArgsList.toArray(new String[0]);
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                Bundle args = new Bundle();
+                args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection);
+                args.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selArgs);
+                args.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                        new String[]{MediaStore.Files.FileColumns.DATE_MODIFIED});
+                args.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                        ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
+                args.putInt(ContentResolver.QUERY_ARG_LIMIT, queryLimit);
+                c = getContentResolver().query(filesUri, projection, args, null);
+            } else {
+                c = getContentResolver().query(
+                        filesUri, projection, selection, selArgs,
+                        MediaStore.Files.FileColumns.DATE_MODIFIED + " DESC LIMIT " + queryLimit);
+            }
+
+            List<String> recentFolders = sRecentFolders;
+            if (c != null) {
+                while (c.moveToNext()) {
+                    long id = c.getLong(0);
+                    String name = c.getString(1);
+                    String mime = c.getString(2);
+                    String relPath = c.getString(3);
+                    String filePath = c.getString(4);
+                    if (name == null || name.isEmpty()) continue;
+
+                    String resolvedMime = resolveMimeType(name, mime);
+                    Uri openUri;
+                    if (filePath != null && new File(filePath).canRead()) {
+                        openUri = SpotlightFileProvider.getUriForPath(filePath);
+                    } else if (resolvedMime.startsWith("image/")) {
+                        openUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
+                    } else if (resolvedMime.startsWith("video/")) {
+                        openUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id);
+                    } else if (resolvedMime.startsWith("audio/")) {
+                        openUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id);
+                    } else {
+                        openUri = ContentUris.withAppendedId(filesUri, id);
+                    }
+
+                    Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                    viewIntent.setDataAndType(openUri, resolvedMime);
+                    viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+                    String folderKey = normalizeFolderKey(relPath, filePath);
+                    String nameLower = name.toLowerCase(Locale.ROOT);
+                    int s = scoreMatchVariants(nameLower, "", qVariants);
+                    int matchScore = (s >= 0) ? s : 5;
+                    int recentIdx = (recentFolders != null && folderKey != null) ? recentFolders.indexOf(folderKey) : -1;
+                    int learned = getLearnedBoost(qLower, nameLower, "File");
+
+                    SearchItem item = new SearchItem();
+                    item.title = name;
+                    item.subtitle = (relPath != null && !relPath.isEmpty()) ? relPath : "Storage";
+                    item.badge = (recentIdx == 0) ? "Recent" : "File";
+                    item.folderKey = folderKey;
+                    item.iconResId = pickFileIconRes(name, resolvedMime);
+                    item.intent = viewIntent;
+                    int catWeight = (recentIdx >= 0) ? (400 + recentIdx * 10) : 500;
+                    item.score = computeRankScore(matchScore, catWeight, learned);
+                    out.add(item);
+                }
+            }
+            Collections.sort(out, Comparator.comparingInt(a -> a.score));
+            if (out.size() > limit) {
+                out.subList(limit, out.size()).clear();
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
+        return out;
+    }
+
+    private void launchTopMatch() {
+        SearchItem topLaunchable = null;
+        for (SearchItem item : displayedResults) {
+            if (item.intent == null || "Web".equals(item.badge)) continue;
+            if ("App".equals(item.badge)) {
+                launchSearchItem(item);
+                return;
+            }
+            if (topLaunchable == null) {
+                topLaunchable = item;
+            }
+        }
+        if (topLaunchable != null) {
+            launchSearchItem(topLaunchable);
+        } else if (!currentQuery.isEmpty()) {
+            openGoogleSearch(currentQuery);
+        }
+    }
+
+    private void launchSearchItem(SearchItem item) {
+        if (item == null || item.intent == null) return;
+        if (item.folderKey != null && !item.folderKey.isEmpty()) {
+            recordRecentFolder(item.folderKey);
+        }
+        if (!"Web".equals(item.badge) && !"Calc".equals(item.badge)) {
+            recordRecentItem(item, currentQuery);
+            recordLearnedPattern(currentQuery, item);
+        }
+        try {
+            startActivity(item.intent);
+            finish();
+        } catch (Exception e) {
+            try {
+                Intent chooser = Intent.createChooser(item.intent, "Open " + item.title);
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(chooser);
+                finish();
+            } catch (Exception ex) {
+                Toast.makeText(this, "No app available to open this item", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private static String normalizeFolderKey(String relPath, String filePath) {
+        if (relPath != null && !relPath.isEmpty()) {
+            return relPath.toLowerCase(Locale.ROOT);
+        }
+        if (filePath != null) {
+            int slash = filePath.lastIndexOf('/');
+            if (slash > 0) {
+                return filePath.substring(0, slash + 1).toLowerCase(Locale.ROOT);
+            }
+        }
+        return null;
+    }
+
+    private static List<String> loadRecentFoldersStatic(Context ctx) {
+        List<String> list = new ArrayList<>();
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String raw = prefs.getString(KEY_RECENT_FOLDERS, "");
+        if (!raw.isEmpty()) {
+            for (String part : raw.split("\n")) {
+                if (!part.isEmpty()) list.add(part);
+            }
+        }
+        return list;
+    }
+
+    private List<String> loadRecentFolders() {
+        return loadRecentFoldersStatic(this);
+    }
+
+    private void recordRecentFolder(String folderKey) {
+        List<String> list = (sRecentFolders != null) ? new ArrayList<>(sRecentFolders) : loadRecentFolders();
+        list.remove(folderKey);
+        list.add(0, folderKey);
+        if (list.size() > MAX_RECENT_FOLDERS) {
+            list.subList(MAX_RECENT_FOLDERS, list.size()).clear();
+        }
+        sRecentFolders = list;
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(list.get(i));
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_RECENT_FOLDERS, sb.toString())
+                .apply();
+    }
+
+    private static List<RecentEntry> loadRecentItemsStatic(Context ctx) {
+        List<RecentEntry> list = new ArrayList<>();
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String raw = prefs.getString(KEY_RECENT_ITEMS, "");
+        if (!raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                if (line.isEmpty()) continue;
+                String[] parts = line.split("\t", -1);
+                if (parts.length >= 7) {
+                    list.add(new RecentEntry(parts[0], parts[1], parts[2], parts[3], parts[4], parts[5], parts[6]));
+                }
+            }
+        }
+        return list;
+    }
+
+    private List<RecentEntry> loadRecentItems() {
+        return loadRecentItemsStatic(this);
+    }
+
+    private void recordRecentItem(SearchItem item, String queryUsed) {
+        if (item.title == null || item.intent == null) return;
+        String intentUri = item.intent.toUri(Intent.URI_INTENT_SCHEME);
+        RecentEntry entry = new RecentEntry(
+                cleanField(item.title),
+                cleanField(item.subtitle),
+                cleanField(item.badge),
+                cleanField(item.appPackage),
+                cleanField(item.folderKey),
+                cleanField(queryUsed),
+                cleanField(intentUri)
+        );
+        List<RecentEntry> list = (sRecentItems != null) ? new ArrayList<>(sRecentItems) : loadRecentItems();
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i).titleLower.equals(entry.titleLower) && list.get(i).badge.equals(entry.badge)) {
+                list.remove(i);
+            }
+        }
+        list.add(0, entry);
+        if (list.size() > MAX_RECENT_ITEMS) {
+            list.subList(MAX_RECENT_ITEMS, list.size()).clear();
+        }
+        sRecentItems = list;
+
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0) sb.append('\n');
+            RecentEntry r = list.get(i);
+            sb.append(r.title).append('\t')
+              .append(r.subtitle).append('\t')
+              .append(r.badge).append('\t')
+              .append(r.appPackage != null ? r.appPackage : "").append('\t')
+              .append(r.folderKey != null ? r.folderKey : "").append('\t')
+              .append(r.queryLower).append('\t')
+              .append(r.intentUri);
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(KEY_RECENT_ITEMS, sb.toString())
+                .apply();
+    }
+
+    private static String cleanField(String s) {
+        return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ');
+    }
+
+    private int getLearnedBoost(String qLower, String titleLower, String badge) {
+        int boost = 0;
+        String itemKey = titleLower + "|" + badge;
+        Map<String, Integer> hits = sLearnedHits;
+        if (hits != null) {
+            Integer c = hits.get(itemKey);
+            if (c != null && c > 0) {
+                boost += Math.min(8, c * 2);
+            }
+        }
+        Map<String, Integer> assoc = sLearnedAssoc;
+        if (assoc != null && qLower != null && !qLower.isEmpty()) {
+            String exactKey = qLower + "=>" + itemKey;
+            Integer ac = assoc.get(exactKey);
+            if (ac != null && ac > 0) {
+                boost += Math.min(24, ac * 8);
+            } else {
+                // Prefix-learned boost: if user previously typed "whatsapp" and picked WhatsApp, typing "wh" boosts it
+                for (Map.Entry<String, Integer> e : assoc.entrySet()) {
+                    String k = e.getKey();
+                    int sep = k.indexOf("=>");
+                    if (sep > 0 && k.substring(sep + 2).equals(itemKey)) {
+                        String learnedQ = k.substring(0, sep);
+                        if (learnedQ.startsWith(qLower) || qLower.startsWith(learnedQ)) {
+                            boost += Math.min(12, e.getValue() * 4);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        return boost;
+    }
+
+    private void recordLearnedPattern(String query, SearchItem item) {
+        if (item.title == null) return;
+        String titleLower = item.title.toLowerCase(Locale.ROOT);
+        String itemKey = titleLower + "|" + (item.badge != null ? item.badge : "");
+
+        Map<String, Integer> hits = (sLearnedHits != null) ? new HashMap<>(sLearnedHits) : loadCountMap(KEY_LEARNED_HITS);
+        int h = hits.containsKey(itemKey) ? hits.get(itemKey) : 0;
+        hits.put(itemKey, Math.min(50, h + 1));
+        trimCountMap(hits);
+        sLearnedHits = hits;
+        saveCountMap(KEY_LEARNED_HITS, hits);
+        sQueryCache.evictAll();
+
+        if (query != null && !query.trim().isEmpty()) {
+            String qLower = query.trim().toLowerCase(Locale.ROOT);
+            String assocKey = qLower + "=>" + itemKey;
+            Map<String, Integer> assoc = (sLearnedAssoc != null) ? new HashMap<>(sLearnedAssoc) : loadCountMap(KEY_LEARNED_ASSOC);
+            int a = assoc.containsKey(assocKey) ? assoc.get(assocKey) : 0;
+            assoc.put(assocKey, Math.min(20, a + 1));
+            trimCountMap(assoc);
+            sLearnedAssoc = assoc;
+            saveCountMap(KEY_LEARNED_ASSOC, assoc);
+            sQueryCache.evictAll();
+        }
+    }
+
+    private static Map<String, Integer> loadCountMapStatic(Context ctx, String prefKey) {
+        Map<String, Integer> map = new HashMap<>();
+        String raw = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getString(prefKey, "");
+        if (!raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                int tab = line.lastIndexOf('\t');
+                if (tab > 0 && tab < line.length() - 1) {
+                    try {
+                        map.put(line.substring(0, tab), Integer.parseInt(line.substring(tab + 1)));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+        }
+        return map;
+    }
+
+    private Map<String, Integer> loadCountMap(String prefKey) {
+        return loadCountMapStatic(this, prefKey);
+    }
+
+    private void saveCountMap(String prefKey, Map<String, Integer> map) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : map.entrySet()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(e.getKey()).append('\t').append(e.getValue());
+        }
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putString(prefKey, sb.toString())
+                .apply();
+    }
+
+    private static void trimCountMap(Map<String, Integer> map) {
+        if (map.size() <= MAX_LEARNED_ENTRIES) return;
+        List<Map.Entry<String, Integer>> entries = new ArrayList<>(map.entrySet());
+        Collections.sort(entries, Comparator.comparingInt(Map.Entry::getValue));
+        int toRemove = map.size() - MAX_LEARNED_ENTRIES;
+        for (int i = 0; i < toRemove; i++) {
+            map.remove(entries.get(i).getKey());
+        }
+    }
+
+    private static int pickIconForRecent(String badge, String title) {
+        if ("Contact".equals(badge)) return R.drawable.ic_contact;
+        if ("Setting".equals(badge)) return R.drawable.ic_setting;
+        if ("File".equals(badge) || "Recent".equals(badge)) {
+            return pickFileIconRes(title, resolveMimeType(title != null ? title : "", null));
+        }
+        return R.drawable.ic_search;
+    }
+
+    private static int pickFileIconRes(String fileName, String mime) {
+        String lower = fileName != null ? fileName.toLowerCase(Locale.ROOT) : "";
+        String m = mime != null ? mime.toLowerCase(Locale.ROOT) : "";
+        if (lower.endsWith(".pdf") || m.equals("application/pdf")) {
+            return R.drawable.ic_file_pdf;
+        }
+        if (m.startsWith("image/") || lower.endsWith(".png") || lower.endsWith(".jpg")
+                || lower.endsWith(".jpeg") || lower.endsWith(".webp") || lower.endsWith(".gif")) {
+            return R.drawable.ic_file_image;
+        }
+        if (m.startsWith("video/") || lower.endsWith(".mp4") || lower.endsWith(".mkv")
+                || lower.endsWith(".mov") || lower.endsWith(".webm")) {
+            return R.drawable.ic_file_video;
+        }
+        if (m.startsWith("audio/") || lower.endsWith(".mp3") || lower.endsWith(".wav")
+                || lower.endsWith(".m4a") || lower.endsWith(".flac") || lower.endsWith(".ogg")) {
+            return R.drawable.ic_file_audio;
+        }
+        if (lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z")
+                || lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".apk")) {
+            return R.drawable.ic_file_archive;
+        }
+        if (m.startsWith("text/") || lower.endsWith(".doc") || lower.endsWith(".docx")
+                || lower.endsWith(".xls") || lower.endsWith(".xlsx") || lower.endsWith(".ppt")
+                || lower.endsWith(".pptx") || lower.endsWith(".txt") || lower.endsWith(".csv")
+                || lower.endsWith(".md") || lower.endsWith(".json")) {
+            return R.drawable.ic_file_doc;
+        }
+        return R.drawable.ic_file_generic;
+    }
+
+    private static String resolveMimeType(String fileName, String mediaMime) {
+        if (mediaMime != null && !mediaMime.isEmpty() && !"application/octet-stream".equals(mediaMime)) {
+            return mediaMime;
+        }
+        int dot = fileName.lastIndexOf('.');
+        if (dot >= 0 && dot < fileName.length() - 1) {
+            String ext = fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+            String mapped = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+            if (mapped != null && !mapped.isEmpty()) {
+                return mapped;
+            }
+        }
+        return "*/*";
+    }
+
+    private Intent buildGoogleIntent(String query) {
+        Uri uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(query));
+        Intent i = new Intent(Intent.ACTION_VIEW, uri);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return i;
+    }
+
+    private void openGoogleSearch(String query) {
+        if (query == null || query.isEmpty()) return;
+        try {
+            startActivity(buildGoogleIntent(query));
+            finish();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String tryEvalMath(String expr) {
+        String s = expr.replaceAll("\\s+", "");
+        if (!s.matches("[0-9.+\\-*/()]{3,}") || !s.matches(".*[+\\-*/].*")) return null;
+        try {
+            double val = new Object() {
+                int pos = -1, ch;
+                void nextChar() { ch = (++pos < s.length()) ? s.charAt(pos) : -1; }
+                boolean eat(int charToEat) {
+                    if (ch == charToEat) { nextChar(); return true; }
+                    return false;
+                }
+                double parse() {
+                    nextChar();
+                    double x = parseExpression();
+                    if (pos < s.length()) throw new RuntimeException();
+                    return x;
+                }
+                double parseExpression() {
+                    double x = parseTerm();
+                    for (;;) {
+                        if (eat('+')) x += parseTerm();
+                        else if (eat('-')) x -= parseTerm();
+                        else return x;
+                    }
+                }
+                double parseTerm() {
+                    double x = parseFactor();
+                    for (;;) {
+                        if (eat('*')) x *= parseFactor();
+                        else if (eat('/')) x /= parseFactor();
+                        else return x;
+                    }
+                }
+                double parseFactor() {
+                    if (eat('+')) return parseFactor();
+                    if (eat('-')) return -parseFactor();
+                    double x;
+                    int startPos = this.pos;
+                    if (eat('(')) {
+                        x = parseExpression();
+                        if (!eat(')')) throw new RuntimeException();
+                    } else if ((ch >= '0' && ch <= '9') || ch == '.') {
+                        while ((ch >= '0' && ch <= '9') || ch == '.') nextChar();
+                        x = Double.parseDouble(s.substring(startPos, this.pos));
+                    } else {
+                        throw new RuntimeException();
+                    }
+                    return x;
+                }
+            }.parse();
+            if (Double.isNaN(val) || Double.isInfinite(val)) return null;
+            if (val == Math.floor(val) && Math.abs(val) < 1e12) {
+                return String.valueOf((long) val);
+            }
+            return String.format(Locale.US, "%.4f", val).replaceAll("0+$", "").replaceAll("\\.$", "");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private final class ResultAdapter extends BaseAdapter {
+        private final Drawable fallbackIcon = getDrawable(R.drawable.ic_search);
+
+        @Override
+        public int getCount() { return displayedResults.size(); }
+
+        @Override
+        public Object getItem(int position) { return displayedResults.get(position); }
+
+        @Override
+        public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View v = convertView;
+            if (v == null) {
+                v = LayoutInflater.from(SpotlightActivity.this).inflate(R.layout.item_result, parent, false);
+            }
+            SearchItem item = displayedResults.get(position);
+            Drawable icon = item.icon;
+            if (icon == null && item.appPackage != null && !item.appPackage.isEmpty()) {
+                icon = iconCache.get(item.appPackage);
+                if (icon == null) {
+                    try {
+                        icon = getPackageManager().getApplicationIcon(item.appPackage);
+                        iconCache.put(item.appPackage, icon);
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            if (icon == null && item.iconResId != 0) {
+                icon = getDrawable(item.iconResId);
+            }
+            ((ImageView) v.findViewById(R.id.item_icon)).setImageDrawable(icon != null ? icon : fallbackIcon);
+            ((TextView) v.findViewById(R.id.item_title)).setText(item.title);
+            ((TextView) v.findViewById(R.id.item_subtitle)).setText(item.subtitle);
+            ((TextView) v.findViewById(R.id.item_badge)).setText(item.badge);
+            return v;
+        }
+    }
+}
