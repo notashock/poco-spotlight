@@ -384,12 +384,12 @@ public class SpotlightActivity extends Activity {
         if (imm != null && searchInput != null) {
             imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
         }
-        float offsetY = -20f * getResources().getDisplayMetrics().density;
+        float offsetY = 20f * getResources().getDisplayMetrics().density;
         spotlightPanel.animate().cancel();
         spotlightPanel.animate()
                 .alpha(0f)
-                .scaleX(0.92f)
-                .scaleY(0.88f)
+                .scaleX(0.94f)
+                .scaleY(0.92f)
                 .translationY(offsetY)
                 .setDuration(90)
                 .setInterpolator(new AccelerateInterpolator(1.8f))
@@ -402,27 +402,13 @@ public class SpotlightActivity extends Activity {
 
     private void playFastPopIn() {
         if (spotlightBackdrop == null || spotlightPanel == null) return;
-        Rect src = getIntent() != null ? getIntent().getSourceBounds() : null;
-        int topPad = (int) (36f * getResources().getDisplayMetrics().density);
-        int sidePad = (int) (14f * getResources().getDisplayMetrics().density);
-        if (src != null) {
-            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-            int statusBarH = resId > 0 ? getResources().getDimensionPixelSize(resId) : 0;
-            topPad = Math.max(statusBarH, src.top);
-        }
-        spotlightBackdrop.setPadding(sidePad, topPad, sidePad, spotlightBackdrop.getPaddingBottom());
-
-        float offsetY = -20f * getResources().getDisplayMetrics().density;
+        float offsetY = 20f * getResources().getDisplayMetrics().density;
         spotlightPanel.post(() -> {
-            float pivotX = (src != null) ? src.centerX() - spotlightPanel.getLeft() : spotlightPanel.getWidth() * 0.5f;
-            if (pivotX < 0 || pivotX > spotlightPanel.getWidth()) {
-                pivotX = spotlightPanel.getWidth() * 0.5f;
-            }
-            spotlightPanel.setPivotX(pivotX);
-            spotlightPanel.setPivotY(0f);
+            spotlightPanel.setPivotX(spotlightPanel.getWidth() * 0.5f);
+            spotlightPanel.setPivotY(spotlightPanel.getHeight());
             spotlightPanel.setAlpha(0f);
-            spotlightPanel.setScaleX(0.92f);
-            spotlightPanel.setScaleY(0.88f);
+            spotlightPanel.setScaleX(0.94f);
+            spotlightPanel.setScaleY(0.92f);
             spotlightPanel.setTranslationY(offsetY);
             spotlightPanel.animate().cancel();
             spotlightPanel.animate()
@@ -1043,10 +1029,16 @@ public class SpotlightActivity extends Activity {
                 displayedResults.add(web);
             }
 
+            // Reverse so highest-priority match sits at the bottom right above the search bar
+            Collections.reverse(displayedResults);
+
             googleFallbackCard.setVisibility(View.GONE);
             resultsList.setVisibility(View.VISIBLE);
         }
         adapter.notifyDataSetChanged();
+        if (resultsList.getVisibility() == View.VISIBLE && !displayedResults.isEmpty()) {
+            resultsList.setSelection(displayedResults.size() - 1);
+        }
         if (!isFetchingIo && pendingOpenCommand) {
             tryExecuteOpenCommand();
         }
@@ -1426,7 +1418,8 @@ public class SpotlightActivity extends Activity {
             return;
         }
         SearchItem topLaunchable = null;
-        for (SearchItem item : displayedResults) {
+        for (int i = displayedResults.size() - 1; i >= 0; i--) {
+            SearchItem item = displayedResults.get(i);
             if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
             if (item.actionId != 0) {
                 executeDeviceAction(item.actionId);
@@ -1451,7 +1444,8 @@ public class SpotlightActivity extends Activity {
     private void tryExecuteOpenCommand() {
         pendingOpenCommand = false;
         SearchItem bestFileOrApp = null;
-        for (SearchItem item : displayedResults) {
+        for (int i = displayedResults.size() - 1; i >= 0; i--) {
+            SearchItem item = displayedResults.get(i);
             if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
             if ("File".equals(item.badge) || "Recent".equals(item.badge) || "Folder".equals(item.badge)) {
                 launchSearchItem(item);
