@@ -3,6 +3,7 @@ package com.ab.pocospotlight;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
 import android.app.SearchManager;
 import android.content.ContentResolver;
 import android.content.ContentUris;
@@ -267,6 +268,9 @@ public class SpotlightActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true);
+        }
         setContentView(R.layout.activity_spotlight);
 
         spotlightBackdrop = findViewById(R.id.spotlight_backdrop);
@@ -1885,30 +1889,46 @@ public class SpotlightActivity extends Activity {
             recordRecentItem(item, currentQuery);
             recordLearnedPattern(currentQuery, item);
         }
-        try {
-            startActivity(item.intent);
-            finish();
-        } catch (Exception e) {
-            if (item.isDirectory) {
-                Intent fm = getPackageManager().getLaunchIntentForPackage("com.mi.android.globalFileexplorer");
-                if (fm != null) {
-                    try {
-                        fm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(fm);
-                        finish();
-                        return;
-                    } catch (Exception ignored) {
+        runAfterUnlock(() -> {
+            try {
+                startActivity(item.intent);
+                finish();
+            } catch (Exception e) {
+                if (item.isDirectory) {
+                    Intent fm = getPackageManager().getLaunchIntentForPackage("com.mi.android.globalFileexplorer");
+                    if (fm != null) {
+                        try {
+                            fm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(fm);
+                            finish();
+                            return;
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
+                try {
+                    Intent chooser = Intent.createChooser(item.intent, "Open " + item.title);
+                    chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(chooser);
+                    finish();
+                } catch (Exception ex) {
+                    Toast.makeText(this, "No app available to open this item", Toast.LENGTH_SHORT).show();
+                }
             }
-            try {
-                Intent chooser = Intent.createChooser(item.intent, "Open " + item.title);
-                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(chooser);
-                finish();
-            } catch (Exception ex) {
-                Toast.makeText(this, "No app available to open this item", Toast.LENGTH_SHORT).show();
-            }
+        });
+    }
+
+    private void runAfterUnlock(Runnable launchAction) {
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km != null && km.isKeyguardLocked()) {
+            km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+                @Override
+                public void onDismissSucceeded() {
+                    mainHandler.post(launchAction);
+                }
+            });
+        } else {
+            launchAction.run();
         }
     }
 
@@ -2727,11 +2747,13 @@ public class SpotlightActivity extends Activity {
 
     private void openGoogleSearch(String query) {
         if (query == null || query.isEmpty()) return;
-        try {
-            startActivity(buildGoogleIntent(query));
-            finish();
-        } catch (Exception ignored) {
-        }
+        runAfterUnlock(() -> {
+            try {
+                startActivity(buildGoogleIntent(query));
+                finish();
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     private String tryEvalMath(String expr) {
