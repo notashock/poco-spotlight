@@ -85,6 +85,7 @@ public class SpotlightActivity extends Activity {
     private static volatile List<AppEntry> sAppIndex = null;
     private static volatile List<AppEntry> sSearchableApps = null;
     private static volatile List<AppEntry> sMediaPlayApps = null;
+    private static volatile List<ChatContactEntry> sChatContacts = null;
     private static volatile List<SettingEntry> sSettingIndex = null;
     private static volatile List<ActionEntry> sActionIndex = null;
     private static volatile List<String> sRecentFolders = null;
@@ -106,6 +107,22 @@ public class SpotlightActivity extends Activity {
         t.setPriority(Thread.NORM_PRIORITY);
         return t;
     });
+
+    private static final class ChatContactEntry {
+        final String displayName;
+        final String displayNameLower;
+        final String initials;
+        final String phone;
+        final long whatsappDataId;
+
+        ChatContactEntry(String displayName, String phone, long whatsappDataId) {
+            this.displayName = displayName;
+            this.displayNameLower = displayName.toLowerCase(Locale.ROOT);
+            this.initials = extractInitials(this.displayNameLower);
+            this.phone = phone;
+            this.whatsappDataId = whatsappDataId;
+        }
+    }
 
     private static final class AppEntry {
         final String title;
@@ -628,6 +645,7 @@ public class SpotlightActivity extends Activity {
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
             if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(ctx);
             if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(ctx);
+            if (sChatContacts == null) sChatContacts = buildChatContactsStatic(ctx);
         });
     }
 
@@ -637,12 +655,14 @@ public class SpotlightActivity extends Activity {
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
         if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
-        if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null || sMediaPlayApps == null) {
+        if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null
+                || sMediaPlayApps == null || sChatContacts == null) {
             IO_EXECUTOR.execute(() -> {
                 if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(getPackageManager());
                 if (sAppIndex == null) sAppIndex = buildAppIndexStatic(this);
                 if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(this);
                 if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(this);
+                if (sChatContacts == null) sChatContacts = buildChatContactsStatic(this);
                 mainHandler.post(() -> onQueryChanged(currentQuery));
             });
         }
@@ -740,9 +760,13 @@ public class SpotlightActivity extends Activity {
     private static final int ACT_LOCK = 8;
     private static final int ACT_NOTIFS = 9;
     private static final int ACT_QUICK_SETTINGS = 10;
+    private static final int ACT_MEDIA_PLAY = 11;
+    private static final int ACT_MEDIA_PAUSE = 12;
+    private static final int ACT_MEDIA_NEXT = 13;
+    private static final int ACT_MEDIA_PREV = 14;
 
     private static List<ActionEntry> buildActionIndexStatic() {
-        List<ActionEntry> list = new ArrayList<>(10);
+        List<ActionEntry> list = new ArrayList<>(14);
         list.add(new ActionEntry("Volume Up", "Increase media volume", ACT_VOL_UP));
         list.add(new ActionEntry("Volume Down", "Decrease media volume", ACT_VOL_DOWN));
         list.add(new ActionEntry("Mute Volume", "Mute media audio", ACT_MUTE));
@@ -753,6 +777,69 @@ public class SpotlightActivity extends Activity {
         list.add(new ActionEntry("Lock Screen", "Turn off screen & lock", ACT_LOCK));
         list.add(new ActionEntry("Notifications", "Pull down notification shade", ACT_NOTIFS));
         list.add(new ActionEntry("Quick Settings", "Open control center tiles", ACT_QUICK_SETTINGS));
+        list.add(new ActionEntry("Play / Resume Song", "Resume recently played music", ACT_MEDIA_PLAY));
+        list.add(new ActionEntry("Pause Song", "Pause current music playback", ACT_MEDIA_PAUSE));
+        list.add(new ActionEntry("Next Song", "Skip to next track", ACT_MEDIA_NEXT));
+        list.add(new ActionEntry("Previous Song", "Go back to previous track", ACT_MEDIA_PREV));
+        return list;
+    }
+
+    private static List<ChatContactEntry> buildChatContactsStatic(Context ctx) {
+        List<ChatContactEntry> list = new ArrayList<>();
+        if (ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+            return list;
+        }
+        ContentResolver cr = ctx.getContentResolver();
+        Map<String, String> phonesByName = new java.util.LinkedHashMap<>();
+        try (Cursor c = cr.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                new String[]{
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER
+                },
+                null, null,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
+            if (c != null) {
+                while (c.moveToNext()) {
+                    String name = c.getString(0);
+                    String phone = c.getString(1);
+                    if (name != null && !name.isEmpty() && phone != null && !phone.isEmpty()) {
+                        phonesByName.putIfAbsent(name.trim(), phone.trim());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        Map<String, Long> waByName = new HashMap<>();
+        try (Cursor c = cr.query(
+                ContactsContract.Data.CONTENT_URI,
+                new String[]{
+                        ContactsContract.Data._ID,
+                        ContactsContract.Data.DISPLAY_NAME
+                },
+                ContactsContract.Data.MIMETYPE + " = ?",
+                new String[]{"vnd.android.cursor.item/vnd.whatsapp.profile"},
+                null)) {
+            if (c != null) {
+                while (c.moveToNext()) {
+                    long dataId = c.getLong(0);
+                    String name = c.getString(1);
+                    if (name != null && !name.isEmpty()) {
+                        waByName.putIfAbsent(name.trim(), dataId);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        Set<String> allNames = new java.util.LinkedHashSet<>(phonesByName.keySet());
+        allNames.addAll(waByName.keySet());
+        for (String name : allNames) {
+            String phone = phonesByName.get(name);
+            long waId = waByName.containsKey(name) ? waByName.get(name) : -1L;
+            list.add(new ChatContactEntry(name, phone, waId));
+        }
         return list;
     }
 
@@ -868,10 +955,36 @@ public class SpotlightActivity extends Activity {
             return;
         }
 
-        // Stage 1 (0 ms, instant on UI thread): Cache check -> Play cmd + Math + Apps + Actions + Settings + Recent
-        tryAddPlayCommandResults(rawQuery);
+        // Stage 1 (0 ms, instant on UI thread): Cache check -> Play/Chat cmd + Math + Apps + Actions + Settings + Recent
         String qLower = query.toLowerCase(Locale.ROOT);
         List<String> qVariants = expandNumberVariants(qLower);
+
+        if (openCmd) {
+            List<AppEntry> apps = sAppIndex;
+            if (apps != null) {
+                for (AppEntry app : apps) {
+                    int s = scoreMatchVariants(app.titleLower, app.initials, qVariants);
+                    if (s >= 0) {
+                        SearchItem item = new SearchItem();
+                        item.title = app.title;
+                        item.subtitle = "Application";
+                        item.badge = "App";
+                        item.appPackage = app.packageName;
+                        item.canUninstall = app.canUninstall;
+                        item.intent = app.launchIntent;
+                        int learned = getLearnedBoost(qLower, app.titleLower, "App");
+                        item.score = computeRankScore(s, 100, learned);
+                        inMemoryResults.add(item);
+                    }
+                }
+            }
+            isFetchingIo = false;
+            rebuildAndRender(query);
+            return;
+        }
+
+        tryAddPlayCommandResults(rawQuery);
+        tryAddConversationResults(rawQuery, qLower);
 
         List<SearchItem> cached = sQueryCache.get(qLower);
         if (cached != null) {
@@ -1137,6 +1250,31 @@ public class SpotlightActivity extends Activity {
         displayedResults.clear();
         displayedResults.addAll(merged);
 
+        boolean openCmd = isOpenCommand(currentQuery);
+        if (!openCmd && !isFetchingIo && query.length() >= 2) {
+            List<AppEntry> searchable = sSearchableApps;
+            if (searchable != null && !searchable.isEmpty()) {
+                List<SearchItem> inAppScored = new ArrayList<>();
+                String qLower = query.toLowerCase(Locale.ROOT);
+                for (AppEntry app : searchable) {
+                    SearchItem inApp = new SearchItem();
+                    inApp.title = "Search in " + app.title + " for \"" + query + "\"";
+                    inApp.subtitle = "Search inside " + app.title;
+                    inApp.badge = "In-App";
+                    inApp.appPackage = app.packageName;
+                    inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
+                    int learned = getLearnedBoost(qLower, app.titleLower, "In-App");
+                    inApp.score = computeRankScore(searchablePriority(app.packageName) * 2, 700, learned);
+                    inAppScored.add(inApp);
+                }
+                Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
+                int limit = Math.min(4, inAppScored.size());
+                for (int i = 0; i < limit; i++) {
+                    displayedResults.add(inAppScored.get(i));
+                }
+            }
+        }
+
         if (displayedResults.isEmpty()) {
             resultsList.setVisibility(View.GONE);
             if (isFetchingIo) {
@@ -1156,23 +1294,7 @@ public class SpotlightActivity extends Activity {
                 fetching.iconResId = R.drawable.ic_search;
                 fetching.score = 999;
                 displayedResults.add(fetching);
-            } else {
-                List<AppEntry> searchable = sSearchableApps;
-                if (query.length() >= 2 && searchable != null && !searchable.isEmpty()) {
-                    int inAppCount = 0;
-                    for (AppEntry app : searchable) {
-                        if (inAppCount >= 4) break;
-                        SearchItem inApp = new SearchItem();
-                        inApp.title = "Search in " + app.title + " for \"" + query + "\"";
-                        inApp.subtitle = "Search inside " + app.title;
-                        inApp.badge = "In-App";
-                        inApp.appPackage = app.packageName;
-                        inApp.intent = new Intent(app.launchIntent).putExtra(SearchManager.QUERY, query);
-                        inApp.score = 990 + inAppCount;
-                        displayedResults.add(inApp);
-                        inAppCount++;
-                    }
-                }
+            } else if (!openCmd) {
                 SearchItem web = new SearchItem();
                 web.title = "Search Google for \"" + query + "\"";
                 web.subtitle = "Open in Google app";
@@ -1597,21 +1719,12 @@ public class SpotlightActivity extends Activity {
 
     private void tryExecuteOpenCommand() {
         pendingOpenCommand = false;
-        SearchItem bestFileOrApp = null;
         for (int i = displayedResults.size() - 1; i >= 0; i--) {
             SearchItem item = displayedResults.get(i);
-            if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
-            if ("File".equals(item.badge) || "Recent".equals(item.badge) || "Folder".equals(item.badge)) {
+            if ("App".equals(item.badge) && item.intent != null) {
                 launchSearchItem(item);
                 return;
             }
-            if (bestFileOrApp == null && (item.intent != null || item.actionId != 0)) {
-                bestFileOrApp = item;
-            }
-        }
-        if (bestFileOrApp != null) {
-            if (bestFileOrApp.actionId != 0) executeDeviceAction(bestFileOrApp.actionId);
-            else launchSearchItem(bestFileOrApp);
         }
     }
 
@@ -1812,10 +1925,29 @@ public class SpotlightActivity extends Activity {
                     if (SpotlightAccessibilityService.openQuickSettings()) finish();
                     else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return;
+                case ACT_MEDIA_PLAY:
+                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY, "Resumed playback");
+                    return;
+                case ACT_MEDIA_PAUSE:
+                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused playback");
+                    return;
+                case ACT_MEDIA_NEXT:
+                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT, "Next track");
+                    return;
+                case ACT_MEDIA_PREV:
+                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous track");
+                    return;
             }
         } catch (Exception e) {
             Toast.makeText(this, "Action unavailable", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void dispatchMediaKey(AudioManager am, int keyCode, String label) {
+        if (am == null) return;
+        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+        am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
     }
 
     private static String normalizeFolderKey(String relPath, String filePath) {
@@ -2094,21 +2226,41 @@ public class SpotlightActivity extends Activity {
         if (rawQuery == null) return;
         String trimmed = rawQuery.trim();
         String lower = trimmed.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith("play ")) return;
-        String rest = trimmed.substring(5).trim();
-        if (rest.isEmpty()) return;
+        String qLower = lower;
 
-        String restLower = rest.toLowerCase(Locale.ROOT);
-        int inIdx = Math.max(restLower.lastIndexOf(" in "), restLower.lastIndexOf(" on "));
-        String song;
+        String song = null;
         String appQueryLower = null;
-        if (inIdx > 0) {
-            song = rest.substring(0, inIdx).trim();
-            appQueryLower = rest.substring(inIdx + 4).trim().toLowerCase(Locale.ROOT);
+        String mode = "play"; // play | library | queue
+
+        if (lower.startsWith("play ")) {
+            String rest = trimmed.substring(5).trim();
+            String restLower = rest.toLowerCase(Locale.ROOT);
+            int inIdx = Math.max(restLower.lastIndexOf(" in "), restLower.lastIndexOf(" on "));
+            if (inIdx > 0) {
+                song = rest.substring(0, inIdx).trim();
+                appQueryLower = rest.substring(inIdx + 4).trim().toLowerCase(Locale.ROOT);
+            } else {
+                song = rest;
+            }
+        } else if (lower.startsWith("library ") || (lower.startsWith("search ") && lower.endsWith(" in library"))) {
+            mode = "library";
+            if (lower.startsWith("library ")) {
+                song = trimmed.substring(8).trim();
+            } else {
+                song = trimmed.substring(7, trimmed.length() - 11).trim();
+            }
+        } else if (lower.startsWith("queue ") || (lower.startsWith("add ") && lower.endsWith(" to queue"))) {
+            mode = "queue";
+            if (lower.startsWith("queue ")) {
+                song = trimmed.substring(6).trim();
+            } else {
+                song = trimmed.substring(4, trimmed.length() - 9).trim();
+            }
         } else {
-            song = rest;
+            return;
         }
-        if (song.isEmpty()) return;
+
+        if (song == null || song.isEmpty()) return;
 
         List<AppEntry> mediaApps = sMediaPlayApps;
         if (appQueryLower != null && !appQueryLower.isEmpty()) {
@@ -2121,22 +2273,7 @@ public class SpotlightActivity extends Activity {
                 best = findBestAppForPlay(appQueryLower, sAppIndex);
             }
             if (best != null) {
-                SearchItem item = new SearchItem();
-                item.title = "Play \"" + song + "\" in " + best.title;
-                item.subtitle = "Play in " + best.title;
-                item.badge = "Play";
-                item.appPackage = best.packageName;
-                Intent pi = new Intent(isMediaIntent
-                        ? MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
-                        : best.launchIntent.getAction());
-                pi.setPackage(best.packageName);
-                pi.putExtra(SearchManager.QUERY, song);
-                if (isMediaIntent) {
-                    pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*");
-                }
-                pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                item.intent = pi;
-                item.score = -10;
+                SearchItem item = buildPlaySearchItem(best, song, mode, isMediaIntent, qLower, 0);
                 inMemoryResults.add(item);
                 return;
             }
@@ -2146,21 +2283,113 @@ public class SpotlightActivity extends Activity {
             int added = 0;
             for (AppEntry app : mediaApps) {
                 if (added >= 3) break;
-                SearchItem item = new SearchItem();
-                item.title = "Play \"" + song + "\" in " + app.title;
-                item.subtitle = "Play in " + app.title;
-                item.badge = "Play";
-                item.appPackage = app.packageName;
-                Intent pi = new Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH);
-                pi.setPackage(app.packageName);
-                pi.putExtra(SearchManager.QUERY, song);
-                pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*");
-                pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                item.intent = pi;
-                item.score = -10 + added;
-                inMemoryResults.add(item);
+                inMemoryResults.add(buildPlaySearchItem(app, song, mode, true, qLower, added));
                 added++;
             }
+        }
+    }
+
+    private SearchItem buildPlaySearchItem(AppEntry app, String song, String mode,
+                                             boolean isMediaIntent, String qLower, int idx) {
+        SearchItem item = new SearchItem();
+        if ("library".equals(mode)) {
+            item.title = "Search \"" + song + "\" in " + app.title + " Library";
+            item.subtitle = "Open library search in " + app.title;
+        } else if ("queue".equals(mode)) {
+            item.title = "Queue \"" + song + "\" in " + app.title;
+            item.subtitle = "Opens in " + app.title + " (tap ••• to add to queue)";
+        } else {
+            item.title = "Play \"" + song + "\" in " + app.title;
+            item.subtitle = "Play in " + app.title;
+        }
+        item.badge = "Play";
+        item.appPackage = app.packageName;
+        Intent pi = new Intent(isMediaIntent
+                ? MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
+                : app.launchIntent.getAction());
+        pi.setPackage(app.packageName);
+        pi.putExtra(SearchManager.QUERY, song);
+        if (isMediaIntent) {
+            pi.putExtra(MediaStore.EXTRA_MEDIA_TITLE, song);
+            pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS,
+                    "library".equals(mode) ? "vnd.android.cursor.item/playlist" : "vnd.android.cursor.item/audio");
+        }
+        pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        item.intent = pi;
+        int learned = getLearnedBoost(qLower, app.titleLower, "Play");
+        item.score = computeRankScore(idx * 2, 20, learned) - 30;
+        return item;
+    }
+
+    private void tryAddConversationResults(String rawQuery, String qLower) {
+        if (rawQuery == null || sChatContacts == null || sChatContacts.isEmpty()) return;
+        String trimmed = rawQuery.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        int inIdx = Math.max(lower.lastIndexOf(" in "), lower.lastIndexOf(" on "));
+        if (inIdx <= 0) return;
+
+        String person = trimmed.substring(0, inIdx).trim();
+        String appPart = lower.substring(inIdx + 4).trim();
+        if (person.isEmpty() || appPart.isEmpty()) return;
+
+        String targetApp = null;
+        String targetPkg = null;
+        if ("whatsapp".contains(appPart) || appPart.contains("whatsapp") || "wa".equals(appPart)) {
+            targetApp = "WhatsApp";
+            targetPkg = "com.whatsapp";
+        } else if ("messages".contains(appPart) || "sms".equals(appPart) || appPart.contains("message")) {
+            targetApp = "Messages";
+            targetPkg = "com.google.android.apps.messaging";
+        } else if ("telegram".contains(appPart) || appPart.contains("telegram") || "tg".equals(appPart)) {
+            targetApp = "Telegram";
+            targetPkg = "org.telegram.messenger";
+        }
+        if (targetApp == null) return;
+
+        String personLower = person.toLowerCase(Locale.ROOT);
+        List<String> personVariants = expandNumberVariants(personLower);
+        int added = 0;
+        for (ChatContactEntry c : sChatContacts) {
+            int s = scoreMatchVariants(c.displayNameLower, c.initials, personVariants);
+            if (s < 0) continue;
+
+            Intent chatIntent = null;
+            if ("WhatsApp".equals(targetApp)) {
+                if (c.whatsappDataId > 0) {
+                    chatIntent = new Intent(Intent.ACTION_VIEW,
+                            ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, c.whatsappDataId));
+                    chatIntent.setPackage("com.whatsapp");
+                } else if (c.phone != null) {
+                    String digits = c.phone.replaceAll("[^0-9+]", "");
+                    if (!digits.isEmpty()) {
+                        chatIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + digits));
+                        chatIntent.setPackage("com.whatsapp");
+                    }
+                }
+            } else if ("Messages".equals(targetApp) && c.phone != null) {
+                chatIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("smsto:" + c.phone));
+            } else if ("Telegram".equals(targetApp) && c.phone != null) {
+                String digits = c.phone.replaceAll("[^0-9]", "");
+                if (!digits.isEmpty()) {
+                    chatIntent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/+" + digits));
+                    chatIntent.setPackage("org.telegram.messenger");
+                }
+            }
+
+            if (chatIntent == null) continue;
+            chatIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+            SearchItem item = new SearchItem();
+            item.title = c.displayName + " in " + targetApp;
+            item.subtitle = "Open " + targetApp + " conversation";
+            item.badge = "Chat";
+            item.appPackage = targetPkg;
+            item.intent = chatIntent;
+            int learned = getLearnedBoost(qLower, c.displayNameLower, "Chat");
+            item.score = computeRankScore(s, 50, learned);
+            inMemoryResults.add(item);
+            added++;
+            if (added >= 5) break;
         }
     }
 
