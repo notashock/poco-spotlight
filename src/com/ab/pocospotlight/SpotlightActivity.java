@@ -1326,6 +1326,7 @@ public class SpotlightActivity extends Activity {
     private void showEmptySuggestions() {
         List<SearchItem> suggestions = new ArrayList<>();
         Set<String> seen = new HashSet<>();
+        Set<String> seenAppPkgs = new HashSet<>();
         Map<String, Integer> hits = sLearnedHits;
 
         List<AppEntry> apps = sAppIndex;
@@ -1341,7 +1342,7 @@ public class SpotlightActivity extends Activity {
             int appCount = 0;
             for (AppEntry app : rankedApps) {
                 if (appCount >= 5) break;
-                if (!seen.add(app.packageName + "|App")) continue;
+                if (!seenAppPkgs.add(app.packageName)) continue;
                 SearchItem item = new SearchItem();
                 item.title = app.title;
                 item.subtitle = "Suggested app";
@@ -1361,6 +1362,11 @@ public class SpotlightActivity extends Activity {
             for (RecentEntry r : recents) {
                 if (recentCount >= 3) break;
                 String badge = r.badge.isEmpty() ? "Recent" : r.badge;
+                boolean isAppRecent = "App".equals(badge) || "Suggested".equals(badge);
+                if (isAppRecent && r.appPackage != null && !r.appPackage.isEmpty()
+                        && !seenAppPkgs.add(r.appPackage)) {
+                    continue;
+                }
                 if (!seen.add(r.titleLower + "|" + badge)) continue;
                 try {
                     Intent intent = Intent.parseUri(r.intentUri, Intent.URI_INTENT_SCHEME);
@@ -2290,8 +2296,12 @@ public class SpotlightActivity extends Activity {
                 cleanField(intentUri)
         );
         List<RecentEntry> list = (sRecentItems != null) ? new ArrayList<>(sRecentItems) : loadRecentItems();
+        boolean entryIsApp = "App".equals(entry.badge) || "Suggested".equals(entry.badge);
         for (int i = list.size() - 1; i >= 0; i--) {
-            if (list.get(i).titleLower.equals(entry.titleLower) && list.get(i).badge.equals(entry.badge)) {
+            RecentEntry ex = list.get(i);
+            boolean exIsApp = "App".equals(ex.badge) || "Suggested".equals(ex.badge);
+            if ((entryIsApp && exIsApp && !entry.appPackage.isEmpty() && entry.appPackage.equals(ex.appPackage))
+                    || (ex.titleLower.equals(entry.titleLower) && ex.badge.equals(entry.badge))) {
                 list.remove(i);
             }
         }
