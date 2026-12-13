@@ -131,8 +131,8 @@ public class QuickballService extends Service {
         edgeMargin = dp(4);
         containerW = dp(46);
         containerH = dp(50);
-        bubbleSize = dp(44);
-        arcRadius = dp(82);
+        bubbleSize = dp(42);
+        arcRadius = dp(60);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
         int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 2);
@@ -378,8 +378,8 @@ public class QuickballService extends Service {
         double[] anglesDeg = (recents.size() == 1)
                 ? new double[]{0}
                 : (recents.size() == 2)
-                ? new double[]{-32, 32}
-                : new double[]{-52, 0, 52};
+                ? new double[]{-36, 36}
+                : new double[]{-58, 0, 58};
 
         PackageManager pm = getPackageManager();
         int pad = dp(9);
