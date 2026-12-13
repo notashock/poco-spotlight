@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
@@ -37,6 +38,7 @@ public class QuickballService extends Service {
     private static final String KEY_QUICKBALL_ON = "quickball_enabled";
     private static final String KEY_QB_RIGHT = "quickball_right";
     private static final String KEY_QB_Y = "quickball_y";
+    private static final String KEY_QB_Y_FRAC = "quickball_y_frac";
     private static final String KEY_RECENT_ITEMS = "recent_items";
 
     private static final long IDLE_COLLAPSE_MS = 2800L;
@@ -146,7 +148,11 @@ public class QuickballService extends Service {
         arcRadius = dp(68);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
-        int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 3);
+        float yFrac = prefs.getFloat(KEY_QB_Y_FRAC, -1f);
+        int savedY = (yFrac >= 0f && yFrac <= 1f)
+                ? Math.round(yFrac * dm.heightPixels)
+                : prefs.getInt(KEY_QB_Y, dm.heightPixels / 3);
+        savedY = clampY(savedY);
 
         touchContainer = new FrameLayout(this);
 
@@ -183,6 +189,10 @@ public class QuickballService extends Service {
                         | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT
         );
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = isOnRight ? (dm.widthPixels - containerW) : 0;
         lp.y = savedY;
@@ -221,7 +231,7 @@ public class QuickballService extends Service {
                         int dx = Math.round(rawX - touchStartX);
                         int dy = Math.round(rawY - touchStartY);
                         lp.x = Math.max(0, Math.min(dm.widthPixels - containerW, startX + dx));
-                        lp.y = Math.max(dp(24), Math.min(dm.heightPixels - containerH - dp(24), startY + dy));
+                        lp.y = clampY(startY + dy);
                         wm.updateViewLayout(touchContainer, lp);
                         return true;
                     }
@@ -251,6 +261,7 @@ public class QuickballService extends Service {
                         prefs.edit()
                                 .putBoolean(KEY_QB_RIGHT, isOnRight)
                                 .putInt(KEY_QB_Y, lp.y)
+                                .putFloat(KEY_QB_Y_FRAC, lp.y / (float) Math.max(1, dm.heightPixels))
                                 .apply();
                         scheduleCollapse();
                         return true;
@@ -396,9 +407,15 @@ public class QuickballService extends Service {
                         | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT
         );
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            radialLp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         radialLp.gravity = Gravity.TOP | Gravity.START;
-        radialLp.x = isOnRight ? (ballCenterX - (overlayW - bubbleSize / 2 - dp(12))) : (ballCenterX - bubbleSize / 2 - dp(12));
-        radialLp.y = ballCenterY - overlayH / 2;
+        radialLp.x = isOnRight
+                ? Math.max(0, ballCenterX - (overlayW - bubbleSize / 2 - dp(12)))
+                : Math.min(dm.widthPixels - overlayW, ballCenterX - bubbleSize / 2 - dp(12));
+        radialLp.y = Math.max(dp(8), Math.min(dm.heightPixels - overlayH - dp(8), ballCenterY - overlayH / 2));
 
         radialOverlay = new FrameLayout(this);
 
@@ -680,6 +697,39 @@ public class QuickballService extends Service {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception ignored) {
+        }
+    }
+
+    private int clampY(int y) {
+        int minY = isLandscape() ? dp(14) : dp(28);
+        int maxY = Math.max(minY, dm.heightPixels - containerH - minY);
+        return Math.max(minY, Math.min(maxY, y));
+    }
+
+    private boolean isLandscape() {
+        return dm != null && dm.widthPixels > dm.heightPixels;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        dm = getResources().getDisplayMetrics();
+        if (wm != null && touchContainer != null && lp != null) {
+            float yFrac = prefs.getFloat(KEY_QB_Y_FRAC, -1f);
+            int targetY = (yFrac >= 0f && yFrac <= 1f)
+                    ? Math.round(yFrac * dm.heightPixels)
+                    : lp.y;
+            lp.x = isOnRight ? (dm.widthPixels - containerW) : 0;
+            lp.y = clampY(targetY);
+            try {
+                wm.updateViewLayout(touchContainer, lp);
+            } catch (Exception ignored) {
+            }
+            if (inRadialMenu) {
+                removeRadialOverlayImmediate();
+                setBallOpenState(false);
+                morphToArc(false);
+            }
         }
     }
 
