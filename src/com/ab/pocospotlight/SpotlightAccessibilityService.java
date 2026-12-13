@@ -155,7 +155,22 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         }
         // Dialogs/popups/toasts from other packages (Play services, permission prompts) also fire
         // WINDOW_STATE_CHANGED; only a real Activity window means the user switched apps.
-        if (!isActivityWindow(pkg, event.getClassName())) return;
+        boolean isAppSwitch = isActivityWindow(pkg, event.getClassName());
+
+        if (sGuardEnabled) {
+            if (PAYZAPP_PKG.equals(pkg)) {
+                // Any PayZapp window counts: its screens may not report an Activity class.
+                if (!isPayZappActive) {
+                    isPayZappActive = true;
+                    disablePixelboardTemporarily();
+                }
+            } else if (isPayZappActive && isAppSwitch) {
+                // Only a real switch to another app restores; a popup over PayZapp must not.
+                isPayZappActive = false;
+                restorePixelboardIfNeeded();
+            }
+        }
+        if (!isAppSwitch) return;
 
         if (!"com.mi.android.globallauncher".equals(pkg)) {
             sCurrentForegroundPkg = pkg;
@@ -163,18 +178,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         if (sTrackRecents && !"com.mi.android.globallauncher".equals(pkg) && !pkg.equals(lastTrackedPkg)) {
             lastTrackedPkg = pkg;
             recordForegroundAppSwitch(pkg);
-        }
-
-        if (!sGuardEnabled) return;
-
-        if (PAYZAPP_PKG.equals(pkg)) {
-            if (!isPayZappActive) {
-                isPayZappActive = true;
-                disablePixelboardTemporarily();
-            }
-        } else if (isPayZappActive) {
-            isPayZappActive = false;
-            restorePixelboardIfNeeded();
         }
     }
 
