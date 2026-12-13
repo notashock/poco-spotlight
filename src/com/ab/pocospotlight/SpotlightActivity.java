@@ -365,6 +365,7 @@ public class SpotlightActivity extends Activity {
 
         ensureIndexesLoaded();
         IdleIndexOptimizerService.scheduleIfNeeded(this);
+        QuickballService.syncIfEnabled(this);
         updatePermissionBanners();
         playFastPopIn();
         onQueryChanged("");
@@ -876,9 +877,10 @@ public class SpotlightActivity extends Activity {
     private static final int ACT_QUICK_SETTINGS = 10;
     private static final int ACT_PAYZAPP_GUARD = 15;
     private static final int ACT_OPTIMIZER_LOGS = 16;
+    private static final int ACT_QUICKBALL = 17;
 
     private static List<ActionEntry> buildActionIndexStatic() {
-        List<ActionEntry> list = new ArrayList<>(12);
+        List<ActionEntry> list = new ArrayList<>(13);
         list.add(new ActionEntry("Volume Up", "Increase media volume", ACT_VOL_UP));
         list.add(new ActionEntry("Volume Down", "Decrease media volume", ACT_VOL_DOWN));
         list.add(new ActionEntry("Mute Volume", "Mute media audio", ACT_MUTE));
@@ -891,6 +893,7 @@ public class SpotlightActivity extends Activity {
         list.add(new ActionEntry("Quick Settings", "Open control center tiles", ACT_QUICK_SETTINGS));
         list.add(new ActionEntry("PayZapp Pixelboard Guard", "Auto-disable Pixelboard in PayZapp (toggle)", ACT_PAYZAPP_GUARD));
         list.add(new ActionEntry("Optimizer Logs", "View idle self-cleaner & LLM logs", ACT_OPTIMIZER_LOGS));
+        list.add(new ActionEntry("Quickball", "Floating edge button for 1-tap Spotlight (toggle)", ACT_QUICKBALL));
         return list;
     }
 
@@ -2164,6 +2167,16 @@ public class SpotlightActivity extends Activity {
                     return;
                 case ACT_OPTIMIZER_LOGS:
                     showOptimizerLogsDialog();
+                    return;
+                case ACT_QUICKBALL:
+                    boolean qbOn = QuickballService.toggle(this);
+                    if (qbOn && !Settings.canDrawOverlays(this)) {
+                        Toast.makeText(this, "Allow 'Display over other apps' for Quickball", Toast.LENGTH_LONG).show();
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName())));
+                    } else {
+                        Toast.makeText(this, qbOn ? "Quickball: ON" : "Quickball: OFF", Toast.LENGTH_SHORT).show();
+                    }
                     return;
             }
         } catch (Exception e) {

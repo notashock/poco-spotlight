@@ -152,48 +152,44 @@
                     android:textSize="10sp"
                     android:textStyle="bold" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/btn_media_prev"
                     android:layout_width="38dp"
                     android:layout_height="32dp"
                     android:background="@drawable/bg_widget_pill"
-                    android:gravity="center"
-                    android:text="⏮"
-                    android:textColor="#F5EDE4"
-                    android:textSize="14sp" />
+                    android:contentDescription="Previous track"
+                    android:padding="6dp"
+                    android:src="@drawable/ic_media_prev" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/btn_media_play"
                     android:layout_width="40dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_widget_pill"
-                    android:gravity="center"
-                    android:text="▶"
-                    android:textColor="#E5A96D"
-                    android:textSize="14sp" />
+                    android:contentDescription="Play"
+                    android:padding="6dp"
+                    android:src="@drawable/ic_media_play" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/btn_media_pause"
                     android:layout_width="40dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_widget_pill"
-                    android:gravity="center"
-                    android:text="⏸"
-                    android:textColor="#F5EDE4"
-                    android:textSize="13sp" />
+                    android:contentDescription="Pause"
+                    android:padding="6dp"
+                    android:src="@drawable/ic_media_pause" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/btn_media_next"
                     android:layout_width="38dp"
                     android:layout_height="32dp"
                     android:layout_marginStart="6dp"
                     android:background="@drawable/bg_widget_pill"
-                    android:gravity="center"
-                    android:text="⏭"
-                    android:textColor="#F5EDE4"
-                    android:textSize="14sp" />
+                    android:contentDescription="Next track"
+                    android:padding="6dp"
+                    android:src="@drawable/ic_media_next" />
             </LinearLayout>
 
             <LinearLayout
@@ -203,11 +199,11 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="🔊"
-                    android:textSize="13sp" />
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:contentDescription="Volume"
+                    android:src="@drawable/ic_volume" />
 
                 <SeekBar
                     android:id="@+id/media_volume_seek"
