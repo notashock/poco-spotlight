@@ -1,6 +1,7 @@
 package com.ab.pocospotlight;
 
 import android.animation.ValueAnimator;
+import android.app.KeyguardManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -91,7 +92,7 @@ public class QuickballService extends Service {
     }
 
     public static void syncIfEnabled(Context ctx) {
-        if (isEnabled(ctx) && Settings.canDrawOverlays(ctx)) {
+        if (isEnabled(ctx) && (Settings.canDrawOverlays(ctx) || SpotlightAccessibilityService.isEnabled())) {
             try {
                 ctx.startService(new Intent(ctx, QuickballService.class));
             } catch (Exception ignored) {
@@ -107,7 +108,7 @@ public class QuickballService extends Service {
                 .apply();
         SpotlightAccessibilityService.setQuickballTracking(next);
         if (next) {
-            if (Settings.canDrawOverlays(ctx)) {
+            if (Settings.canDrawOverlays(ctx) || SpotlightAccessibilityService.isEnabled()) {
                 ctx.startService(new Intent(ctx, QuickballService.class));
             }
         } else {
@@ -119,11 +120,13 @@ public class QuickballService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        if (!Settings.canDrawOverlays(this)) {
+        boolean hasAccessOverlay = SpotlightAccessibilityService.isEnabled();
+        if (!hasAccessOverlay && !Settings.canDrawOverlays(this)) {
             stopSelf();
             return;
         }
-        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        Context overlayCtx = SpotlightAccessibilityService.getOverlayContext(this);
+        wm = (WindowManager) overlayCtx.getSystemService(WINDOW_SERVICE);
         if (wm == null) {
             stopSelf();
             return;
@@ -174,9 +177,10 @@ public class QuickballService extends Service {
         lp = new WindowManager.LayoutParams(
                 containerW,
                 containerH,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                SpotlightAccessibilityService.getOverlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT
         );
         lp.gravity = Gravity.TOP | Gravity.START;
@@ -386,9 +390,10 @@ public class QuickballService extends Service {
         radialLp = new WindowManager.LayoutParams(
                 overlayW,
                 overlayH,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                SpotlightAccessibilityService.getOverlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT
         );
         radialLp.gravity = Gravity.TOP | Gravity.START;
@@ -663,6 +668,14 @@ public class QuickballService extends Service {
 
     private void launchRecentUri(String intentUri) {
         try {
+            KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) {
+                Intent bridge = new Intent(this, SpotlightActivity.class);
+                bridge.putExtra(SpotlightActivity.EXTRA_UNLOCK_URI, intentUri);
+                bridge.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(bridge);
+                return;
+            }
             Intent i = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);

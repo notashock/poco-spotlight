@@ -75,6 +75,7 @@ public class SpotlightActivity extends Activity {
     private static final int REQ_AUDIO = 103;
     private static final int MAX_RESULTS = 12;
     public static final String EXTRA_START_MIC = "com.ab.pocospotlight.EXTRA_START_MIC";
+    public static final String EXTRA_UNLOCK_URI = "com.ab.pocospotlight.EXTRA_UNLOCK_URI";
     private static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_RECENT_FOLDERS = "recent_folders";
     private static final String KEY_RECENT_ITEMS = "recent_items";
@@ -370,6 +371,9 @@ public class SpotlightActivity extends Activity {
         QuickballService.syncIfEnabled(this);
         updatePermissionBanners();
         playFastPopIn();
+        if (handleUnlockUriIntent(getIntent())) {
+            return;
+        }
         onQueryChanged("");
         focusKeyboard();
         if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_START_MIC, false)) {
@@ -417,12 +421,18 @@ public class SpotlightActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         isClosing = false;
+        if (handleUnlockUriIntent(intent)) {
+            return;
+        }
         if (searchInput != null) {
             isUpdatingFromVoice = true;
             searchInput.setText("");
             isUpdatingFromVoice = false;
             playFastPopIn();
-            onQueryChanged("");
+            if (handleUnlockUriIntent(getIntent())) {
+            return;
+        }
+        onQueryChanged("");
             focusKeyboard();
             if (intent != null && intent.getBooleanExtra(EXTRA_START_MIC, false)) {
                 mainHandler.post(this::startVoiceSearch);
@@ -1999,6 +2009,23 @@ public class SpotlightActivity extends Activity {
                 }
             }
         });
+    }
+
+    private boolean handleUnlockUriIntent(Intent intent) {
+        if (intent == null) return false;
+        String uri = intent.getStringExtra(EXTRA_UNLOCK_URI);
+        if (uri == null || uri.isEmpty()) return false;
+        intent.removeExtra(EXTRA_UNLOCK_URI);
+        runAfterUnlock(() -> {
+            try {
+                Intent target = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME);
+                target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(target);
+            } catch (Exception ignored) {
+            }
+            finish();
+        });
+        return true;
     }
 
     private void runAfterUnlock(Runnable launchAction) {

@@ -49,6 +49,17 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         return sInstance != null;
     }
 
+    public static Context getOverlayContext(Context fallback) {
+        SpotlightAccessibilityService svc = sInstance;
+        return svc != null ? svc : fallback;
+    }
+
+    public static int getOverlayWindowType() {
+        return (sInstance != null)
+                ? android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                : android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+    }
+
     public static boolean isPayZappGuardEnabled(Context ctx) {
         return ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_PAYZAPP_GUARD, false);
     }
@@ -113,6 +124,10 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         sGuardEnabled = isPayZappGuardEnabled(this);
         sTrackRecents = QuickballService.isEnabled(this);
         restorePixelboardIfNeeded();
+        if (QuickballService.isEnabled(this)) {
+            stopService(new Intent(this, QuickballService.class));
+            QuickballService.syncIfEnabled(this);
+        }
     }
 
     @Override
