@@ -256,7 +256,7 @@ public class QuickballService extends Service {
                     if (isRepositioning) {
                         isRepositioning = false;
                         ballView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(140).start();
-                        isOnRight = rawX >= (dm.widthPixels / 2f);
+                        isOnRight = event.getRawX() >= (dm.widthPixels / 2f);
                         lp.gravity = Gravity.TOP | (isOnRight ? Gravity.END : Gravity.START);
                         lp.x = 0;
                         wm.updateViewLayout(touchContainer, lp);
