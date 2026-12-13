@@ -49,6 +49,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -251,6 +252,9 @@ public class SpotlightActivity extends Activity {
     private LinearLayout googleFallbackCard;
     private TextView googleFallbackTitle;
     private TextView googleFallbackSubtitle;
+    private View mediaControlCard;
+    private SeekBar mediaVolumeSeek;
+    private TextView mediaVolumePct;
 
     private final List<SearchItem> inMemoryResults = new ArrayList<>();
     private final List<SearchItem> contactResults = new ArrayList<>();
@@ -290,6 +294,11 @@ public class SpotlightActivity extends Activity {
         googleFallbackCard = findViewById(R.id.google_fallback_card);
         googleFallbackTitle = findViewById(R.id.google_fallback_title);
         googleFallbackSubtitle = findViewById(R.id.google_fallback_subtitle);
+        mediaControlCard = findViewById(R.id.media_control_card);
+        mediaVolumeSeek = findViewById(R.id.media_volume_seek);
+        mediaVolumePct = findViewById(R.id.media_volume_pct);
+
+        setupMediaControlsBar();
 
         adapter = new ResultAdapter();
         resultsList.setAdapter(adapter);
@@ -865,15 +874,11 @@ public class SpotlightActivity extends Activity {
     private static final int ACT_LOCK = 8;
     private static final int ACT_NOTIFS = 9;
     private static final int ACT_QUICK_SETTINGS = 10;
-    private static final int ACT_MEDIA_PLAY = 11;
-    private static final int ACT_MEDIA_PAUSE = 12;
-    private static final int ACT_MEDIA_NEXT = 13;
-    private static final int ACT_MEDIA_PREV = 14;
     private static final int ACT_PAYZAPP_GUARD = 15;
     private static final int ACT_OPTIMIZER_LOGS = 16;
 
     private static List<ActionEntry> buildActionIndexStatic() {
-        List<ActionEntry> list = new ArrayList<>(16);
+        List<ActionEntry> list = new ArrayList<>(12);
         list.add(new ActionEntry("Volume Up", "Increase media volume", ACT_VOL_UP));
         list.add(new ActionEntry("Volume Down", "Decrease media volume", ACT_VOL_DOWN));
         list.add(new ActionEntry("Mute Volume", "Mute media audio", ACT_MUTE));
@@ -884,10 +889,6 @@ public class SpotlightActivity extends Activity {
         list.add(new ActionEntry("Lock Screen", "Turn off screen & lock", ACT_LOCK));
         list.add(new ActionEntry("Notifications", "Pull down notification shade", ACT_NOTIFS));
         list.add(new ActionEntry("Quick Settings", "Open control center tiles", ACT_QUICK_SETTINGS));
-        list.add(new ActionEntry("Play / Resume Song", "Resume recently played music", ACT_MEDIA_PLAY));
-        list.add(new ActionEntry("Pause Song", "Pause current music playback", ACT_MEDIA_PAUSE));
-        list.add(new ActionEntry("Next Song", "Skip to next track", ACT_MEDIA_NEXT));
-        list.add(new ActionEntry("Previous Song", "Go back to previous track", ACT_MEDIA_PREV));
         list.add(new ActionEntry("PayZapp Pixelboard Guard", "Auto-disable Pixelboard in PayZapp (toggle)", ACT_PAYZAPP_GUARD));
         list.add(new ActionEntry("Optimizer Logs", "View idle self-cleaner & LLM logs", ACT_OPTIMIZER_LOGS));
         return list;
@@ -1112,6 +1113,9 @@ public class SpotlightActivity extends Activity {
             pendingOpenCommand = false;
             showEmptySuggestions();
             return;
+        }
+        if (mediaControlCard != null) {
+            mediaControlCard.setVisibility(View.GONE);
         }
 
         final boolean openCmd = isOpenCommand(rawQuery);
@@ -1388,6 +1392,10 @@ public class SpotlightActivity extends Activity {
         }
 
         displayedResults.clear();
+        syncMediaVolumeBar();
+        if (mediaControlCard != null) {
+            mediaControlCard.setVisibility(View.VISIBLE);
+        }
         if (suggestions.isEmpty()) {
             resultsList.setVisibility(View.GONE);
             googleFallbackCard.setVisibility(View.GONE);
@@ -2143,18 +2151,6 @@ public class SpotlightActivity extends Activity {
                     if (SpotlightAccessibilityService.openQuickSettings()) finish();
                     else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return;
-                case ACT_MEDIA_PLAY:
-                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY, "Resumed playback");
-                    return;
-                case ACT_MEDIA_PAUSE:
-                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused playback");
-                    return;
-                case ACT_MEDIA_NEXT:
-                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT, "Next track");
-                    return;
-                case ACT_MEDIA_PREV:
-                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous track");
-                    return;
                 case ACT_PAYZAPP_GUARD:
                     boolean nowOn = SpotlightAccessibilityService.togglePayZappGuard(this);
                     if (nowOn && !SpotlightAccessibilityService.isEnabled()) {
@@ -2190,6 +2186,54 @@ public class SpotlightActivity extends Activity {
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private void setupMediaControlsBar() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        findViewById(R.id.btn_media_prev).setOnClickListener(v ->
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous track"));
+        findViewById(R.id.btn_media_play).setOnClickListener(v ->
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY, "Playing"));
+        findViewById(R.id.btn_media_pause).setOnClickListener(v ->
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused"));
+        findViewById(R.id.btn_media_next).setOnClickListener(v ->
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT, "Next track"));
+
+        if (mediaVolumeSeek != null && am != null) {
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            mediaVolumeSeek.setMax(Math.max(1, max));
+            syncMediaVolumeBar();
+            mediaVolumeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (fromUser) {
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0);
+                    }
+                    if (mediaVolumePct != null) {
+                        int pct = Math.round((progress * 100f) / Math.max(1, seekBar.getMax()));
+                        mediaVolumePct.setText(pct + "%");
+                    }
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {}
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {}
+            });
+        }
+    }
+
+    private void syncMediaVolumeBar() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null || mediaVolumeSeek == null) return;
+        int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        mediaVolumeSeek.setMax(max);
+        mediaVolumeSeek.setProgress(cur);
+        if (mediaVolumePct != null) {
+            mediaVolumePct.setText(Math.round((cur * 100f) / max) + "%");
+        }
     }
 
     private void dispatchMediaKey(AudioManager am, int keyCode, String label) {
