@@ -1394,7 +1394,7 @@ public class SpotlightActivity extends Activity {
 
         boolean openCmd = isOpenCommand(currentQuery);
         boolean slashCmd = isSlashCommand(currentQuery);
-        if (!openCmd && !slashCmd && !isFetchingIo && query.length() >= 2) {
+        if (!openCmd && !slashCmd && query.length() >= 2) {
             List<AppEntry> searchable = sSearchableApps;
             if (searchable != null && !searchable.isEmpty()) {
                 List<SearchItem> inAppScored = new ArrayList<>();
@@ -1438,18 +1438,10 @@ public class SpotlightActivity extends Activity {
             }
             googleFallbackCard.setVisibility(View.VISIBLE);
         } else {
-            if (isFetchingIo) {
-                SearchItem fetching = new SearchItem();
-                fetching.title = "Fetching more results...";
-                fetching.subtitle = "Checking contacts & storage";
-                fetching.badge = "...";
-                fetching.iconResId = R.drawable.ic_search;
-                fetching.score = 999;
-                displayedResults.add(fetching);
-            } else if (!openCmd) {
+            if (!openCmd) {
                 SearchItem web = new SearchItem();
                 web.title = "Search Google for \"" + query + "\"";
-                web.subtitle = "Open in Google app";
+                web.subtitle = isFetchingIo ? "Checking device • Tap for Google app" : "Open in Google app";
                 web.badge = "Web";
                 web.icon = getDrawable(R.drawable.ic_web);
                 web.intent = buildGoogleIntent(query);
