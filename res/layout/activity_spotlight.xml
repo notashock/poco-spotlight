@@ -18,6 +18,15 @@
         android:gravity="bottom"
         android:orientation="vertical">
 
+        <!-- Weighted holder: measured after the banners, media card and search bar, so the
+             results card only gets the space left and scrolls instead of overflowing the top. -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="bottom"
+            android:orientation="vertical">
+
         <!-- Empty / Fetching State above Search Bar -->
         <LinearLayout
             android:id="@+id/google_fallback_card"
@@ -84,9 +93,12 @@
             android:dividerHeight="1dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
+            android:scrollbars="none"
             android:stackFromBottom="true"
             android:transcriptMode="alwaysScroll"
             android:visibility="gone" />
+
+        </LinearLayout>
 
         <!-- Optional Permissions Prompts -->
         <TextView

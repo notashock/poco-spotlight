@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.database.ContentObserver;
+import android.provider.ContactsContract;
 
 public class SpotlightApp extends Application {
     @Override
@@ -24,5 +26,17 @@ public class SpotlightApp extends Application {
                 SpotlightActivity.invalidateAppIndexes();
             }
         }, pkgFilter);
+
+        try {
+            getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true,
+                    new ContentObserver(null) {
+                        @Override
+                        public void onChange(boolean selfChange) {
+                            SpotlightActivity.invalidateChatContacts();
+                        }
+                    });
+        } catch (SecurityException ignored) {
+            // No contacts permission yet: nothing to watch, chat contacts stay empty anyway.
+        }
     }
 }

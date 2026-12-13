@@ -34,13 +34,8 @@ public class IdleIndexOptimizerService extends JobService {
     private static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_LEARNED_HITS = "learned_hits";
     private static final String KEY_LEARNED_ASSOC = "learned_assoc";
-    private static final String KEY_RECENT_FOLDERS = "recent_folders";
-    private static final String KEY_RECENT_ITEMS = "recent_items";
-    private static final String KEY_PREFERRED_CHAT = "preferred_chat_number";
-    private static final String KEY_IDLE_APP_RECS = "idle_recommended_apps";
     private static final String KEY_IDLE_INAPP_RECS = "idle_recommended_inapp";
     private static final String KEY_IDLE_APP_BOOSTS = "idle_app_boosts";
-    private static final String KEY_IDLE_BUCKET_PREFIX = "idle_bucket_";
     private static final String KEY_IDLE_LAST_MS = "idle_last_optimized_ms";
     private static final String LOG_FILE_NAME = "idle_optimizer.log";
     private static final long MAX_LOG_BYTES = 24 * 1024L;
@@ -121,6 +116,7 @@ public class IdleIndexOptimizerService extends JobService {
 
         // 1. Self-cleaner: prune 1-hit noise and decay oversized learned maps
         int hitsRemoved = 0;
+        boolean hitsChanged = false;
         if (hits.size() > 60) {
             List<String> toRemove = new ArrayList<>();
             for (Map.Entry<String, Integer> e : hits.entrySet()) {
@@ -128,6 +124,7 @@ public class IdleIndexOptimizerService extends JobService {
                     toRemove.add(e.getKey());
                 } else if (e.getValue() > 40) {
                     e.setValue(e.getValue() - 1);
+                    hitsChanged = true;
                 }
             }
             for (String k : toRemove) {
@@ -147,37 +144,6 @@ public class IdleIndexOptimizerService extends JobService {
             for (String k : toRemove) {
                 assoc.remove(k);
                 assocRemoved++;
-            }
-        }
-
-        // Clean oversized recent lists & chat preference map
-        int recentsRemoved = 0;
-        String recentItemsRaw = prefs.getString(KEY_RECENT_ITEMS, "");
-        String cleanedRecentItems = recentItemsRaw;
-        if (!recentItemsRaw.isEmpty()) {
-            String[] lines = recentItemsRaw.split("\n");
-            if (lines.length > 15) {
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < 15; i++) {
-                    if (i > 0) sb.append('\n');
-                    sb.append(lines[i]);
-                }
-                cleanedRecentItems = sb.toString();
-                recentsRemoved = lines.length - 15;
-            }
-        }
-
-        String recentFoldersRaw = prefs.getString(KEY_RECENT_FOLDERS, "");
-        String cleanedRecentFolders = recentFoldersRaw;
-        if (!recentFoldersRaw.isEmpty()) {
-            String[] lines = recentFoldersRaw.split("\n");
-            if (lines.length > 10) {
-                StringBuilder sb = new StringBuilder();
-                for (int i = 0; i < 10; i++) {
-                    if (i > 0) sb.append('\n');
-                    sb.append(lines[i]);
-                }
-                cleanedRecentFolders = sb.toString();
             }
         }
 
@@ -235,34 +201,26 @@ public class IdleIndexOptimizerService extends JobService {
         }
 
         SharedPreferences.Editor ed = prefs.edit()
-                .putString(KEY_IDLE_APP_RECS, String.join("\n", topApps))
                 .putString(KEY_IDLE_INAPP_RECS, String.join("\n", topInApp))
                 .putString(KEY_IDLE_APP_BOOSTS, boostMap.toString())
-                .putString(KEY_IDLE_BUCKET_PREFIX + bucket, String.join("\n", topApps))
                 .putLong(KEY_IDLE_LAST_MS, System.currentTimeMillis());
 
-        if (hitsRemoved > 0) {
+        if (hitsRemoved > 0 || hitsChanged) {
             ed.putString(KEY_LEARNED_HITS, serializeMap(hits));
         }
         if (assocRemoved > 0) {
             ed.putString(KEY_LEARNED_ASSOC, serializeMap(assoc));
-        }
-        if (recentsRemoved > 0) {
-            ed.putString(KEY_RECENT_ITEMS, cleanedRecentItems);
-        }
-        if (!cleanedRecentFolders.equals(recentFoldersRaw)) {
-            ed.putString(KEY_RECENT_FOLDERS, cleanedRecentFolders);
         }
         ed.apply();
 
         // 3. Write compact diagnostic log
         String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
         String logLine = String.format(Locale.US,
-                "[%s] (%s/%s) hits:%d->%d (-%d) assoc:%d->%d (-%d) recents-%d cacheFreed:%dB topApps:%s\n",
+                "[%s] (%s/%s) hits:%d->%d (-%d) assoc:%d->%d (-%d) cacheFreed:%dB topApps:%s\n",
                 ts, trigger, bucket,
                 hitsBefore, hits.size(), hitsRemoved,
                 assocBefore, assoc.size(), assocRemoved,
-                recentsRemoved, bytesFreed,
+                bytesFreed,
                 topApps.isEmpty() ? "none" : String.join(",", topApps.subList(0, Math.min(3, topApps.size()))));
         appendLog(ctx, logLine);
     }

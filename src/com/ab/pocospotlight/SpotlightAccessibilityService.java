@@ -153,6 +153,9 @@ public class SpotlightAccessibilityService extends AccessibilityService {
                 || getPackageName().equals(pkg)) {
             return;
         }
+        // Dialogs/popups/toasts from other packages (Play services, permission prompts) also fire
+        // WINDOW_STATE_CHANGED; only a real Activity window means the user switched apps.
+        if (!isActivityWindow(pkg, event.getClassName())) return;
 
         if (!"com.mi.android.globallauncher".equals(pkg)) {
             sCurrentForegroundPkg = pkg;
@@ -231,6 +234,24 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             prefs.edit().putBoolean(KEY_GUARD_SWAPPED, false).apply();
         } catch (Exception ignored) {
         }
+    }
+
+    private final Map<String, Boolean> activityWindowCache = new HashMap<>();
+
+    private boolean isActivityWindow(String pkg, CharSequence cls) {
+        if (cls == null) return false;
+        String key = pkg + "/" + cls;
+        Boolean isActivity = activityWindowCache.get(key);
+        if (isActivity == null) {
+            try {
+                getPackageManager().getActivityInfo(new android.content.ComponentName(pkg, cls.toString()), 0);
+                isActivity = true;
+            } catch (PackageManager.NameNotFoundException e) {
+                isActivity = false;
+            }
+            activityWindowCache.put(key, isActivity);
+        }
+        return isActivity;
     }
 
     private void recordForegroundAppSwitch(String pkg) {

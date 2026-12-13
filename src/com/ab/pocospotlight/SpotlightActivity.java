@@ -1,5 +1,7 @@
 package com.ab.pocospotlight;
 
+import static com.ab.pocospotlight.SearchMatcher.*;
+
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -107,13 +109,6 @@ public class SpotlightActivity extends Activity {
     private static volatile int sLastLauncherCount = -1;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
-    private static final String[][] NUM_PAIRS = new String[][]{
-            {"0", "zero"}, {"1", "one"}, {"2", "two"}, {"3", "three"},
-            {"4", "four"}, {"5", "five"}, {"6", "six"}, {"7", "seven"},
-            {"8", "eight"}, {"9", "nine"}, {"10", "ten"},
-            {"1st", "first"}, {"2nd", "second"}, {"3rd", "third"}
-    };
-
     private static final ExecutorService IO_EXECUTOR = Executors.newFixedThreadPool(2, r -> {
         Thread t = new Thread(r, "spotlight-io");
         t.setDaemon(true);
@@ -126,13 +121,17 @@ public class SpotlightActivity extends Activity {
         final String displayNameLower;
         final String initials;
         final String phone;
+        final String phoneDigits;
         final long whatsappDataId;
+        final long contactId;
 
-        ChatContactEntry(String displayName, String phone, long whatsappDataId) {
+        ChatContactEntry(long contactId, String displayName, String phone, long whatsappDataId) {
+            this.contactId = contactId;
             this.displayName = displayName;
             this.displayNameLower = displayName.toLowerCase(Locale.ROOT);
             this.initials = extractInitials(this.displayNameLower);
             this.phone = phone;
+            this.phoneDigits = stripDigitsAndSpaces(phone);
             this.whatsappDataId = whatsappDataId;
         }
     }
@@ -241,7 +240,7 @@ public class SpotlightActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger querySeq = new AtomicInteger(0);
-    private final LruCache<String, Drawable> iconCache = new LruCache<>(36);
+    private static final LruCache<String, Drawable> iconCache = new LruCache<>(64);
 
     private View spotlightBackdrop;
     private View spotlightPanel;
@@ -372,9 +371,12 @@ public class SpotlightActivity extends Activity {
         });
 
         ensureIndexesLoaded();
-        IdleIndexOptimizerService.scheduleIfNeeded(this);
-        QuickballService.syncIfEnabled(this);
-        updatePermissionBanners();
+        final Context appCtx = getApplicationContext();
+        IO_EXECUTOR.execute(() -> {
+            // Binder calls the first frame doesn't need.
+            IdleIndexOptimizerService.scheduleIfNeeded(appCtx);
+            QuickballService.syncIfEnabled(appCtx);
+        });
         if (handleUnlockUriIntent(getIntent())) {
             return;
         }
@@ -382,7 +384,8 @@ public class SpotlightActivity extends Activity {
     }
 
     private void ensurePortraitMode() {
-        QuickballService.acquirePortraitLock(this);
+        // The lock is an extra overlay window (2 binder calls); only needed when the app behind is landscape.
+        if (isCurrentlyLandscape()) QuickballService.acquirePortraitLock(this);
         try {
             if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -448,6 +451,9 @@ public class SpotlightActivity extends Activity {
         // Accessibility service also writes recent_items; reload so its entries show and aren't overwritten.
         sRecentItems = loadRecentItems();
         sQueryCache.evictAll();
+        if (sChatContacts == null) {
+            IO_EXECUTOR.execute(() -> buildMissingIndexes(getApplicationContext()));
+        }
         refreshAppIndexesIfChanged();
         if (!waitingForPortrait) {
             focusKeyboard();
@@ -472,7 +478,7 @@ public class SpotlightActivity extends Activity {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= TRIM_MEMORY_BACKGROUND) { // not UI_HIDDEN: that fires on every close and wipes the caches
             iconCache.evictAll();
             sQueryCache.evictAll();
         }
@@ -487,7 +493,6 @@ public class SpotlightActivity extends Activity {
             mainHandler.removeCallbacks(pendingIoTask);
         }
         destroySpeechRecognizer();
-        iconCache.evictAll();
     }
 
     @Override
@@ -500,9 +505,11 @@ public class SpotlightActivity extends Activity {
             return;
         }
         if (searchInput != null) {
-            isUpdatingFromVoice = true;
-            searchInput.setText("");
-            isUpdatingFromVoice = false;
+            if (searchInput.length() > 0) { // setText always re-runs the watcher; revealSearchUi renders anyway
+                isUpdatingFromVoice = true;
+                searchInput.setText("");
+                isUpdatingFromVoice = false;
+            }
             startSearchPortraitAware(intent);
         }
     }
@@ -789,12 +796,22 @@ public class SpotlightActivity extends Activity {
             if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(ctx, KEY_PREFERRED_CHAT);
             loadIdleLayerIfUpdated(ctx);
             if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
-            if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
-            if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
-            if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(ctx);
-            if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(ctx);
-            if (sChatContacts == null) sChatContacts = buildChatContactsStatic(ctx);
+            buildMissingIndexes(ctx);
         });
+    }
+
+    // One lock so the app prewarm and the activity never build the same index twice in parallel.
+    private static synchronized void buildMissingIndexes(Context ctx) {
+        if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
+        if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
+        if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(ctx);
+        if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(ctx);
+        if (sChatContacts == null) sChatContacts = buildChatContactsStatic(ctx);
+    }
+
+    /** Called when the contacts database changes; the list is rebuilt on the next resume. */
+    public static void invalidateChatContacts() {
+        sChatContacts = null;
     }
 
     private void ensureIndexesLoaded() {
@@ -808,11 +825,7 @@ public class SpotlightActivity extends Activity {
         if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null
                 || sMediaPlayApps == null || sChatContacts == null) {
             IO_EXECUTOR.execute(() -> {
-                if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(getPackageManager());
-                if (sAppIndex == null) sAppIndex = buildAppIndexStatic(this);
-                if (sSearchableApps == null) sSearchableApps = buildSearchableAppsStatic(this);
-                if (sMediaPlayApps == null) sMediaPlayApps = buildMediaPlayAppsStatic(this);
-                if (sChatContacts == null) sChatContacts = buildChatContactsStatic(this);
+                buildMissingIndexes(getApplicationContext());
                 mainHandler.post(() -> onQueryChanged(currentQuery));
             });
         }
@@ -927,13 +940,16 @@ public class SpotlightActivity extends Activity {
         mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> infos = pm.queryIntentActivities(mainIntent, 0);
         String selfPkg = ctx.getPackageName();
-        Set<String> seenPkgs = new HashSet<>();
+        Set<String> seenComponents = new HashSet<>();
         List<AppEntry> list = new ArrayList<>(infos.size());
         for (ResolveInfo info : infos) {
             String pkg = info.activityInfo.packageName;
-            if (selfPkg.equals(pkg) || !seenPkgs.add(pkg)) continue;
-            Intent launch = pm.getLaunchIntentForPackage(pkg);
-            if (launch == null) continue;
+            String cls = info.activityInfo.name;
+            // One entry per launcher icon, not per package: Phone and Contacts share com.android.contacts.
+            if (selfPkg.equals(pkg) || !seenComponents.add(pkg + "/" + cls)) continue;
+            Intent launch = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setClassName(pkg, cls);
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
             int flags = info.activityInfo.applicationInfo.flags;
             boolean canUninstall = (flags & ApplicationInfo.FLAG_SYSTEM) == 0
@@ -1075,14 +1091,14 @@ public class SpotlightActivity extends Activity {
                     String tail = normalizePhoneTail(ph);
                     emittedTails.add(tail);
                     long waId = (waMap != null && waMap.containsKey(tail)) ? waMap.get(tail) : -1L;
-                    list.add(new ChatContactEntry(name, ph, waId));
+                    list.add(new ChatContactEntry(contactId, name, ph, waId));
                 }
             }
             if (waMap != null) {
                 for (Map.Entry<String, Long> we : waMap.entrySet()) {
                     if (emittedTails.add(we.getKey())) {
                         String waNum = (waNumMap != null) ? waNumMap.get(we.getKey()) : we.getKey();
-                        list.add(new ChatContactEntry(name, waNum, we.getValue()));
+                        list.add(new ChatContactEntry(contactId, name, waNum, we.getValue()));
                     }
                 }
             }
@@ -1229,7 +1245,8 @@ public class SpotlightActivity extends Activity {
                         item.canUninstall = app.canUninstall;
                         item.intent = app.launchIntent;
                         int learned = getLearnedBoost(qLower, app.titleLower, "App") + getIdleAppBoost(app.titleLower);
-                        item.score = computeRankScore(s, 100, learned);
+                        // Exact name ("phone" -> Phone) always wins over learned favourites like PhonePe.
+                        item.score = app.titleLower.equals(qLower) ? 0 : computeRankScore(s, 100, learned);
                         inMemoryResults.add(item);
                     }
                 }
@@ -1279,7 +1296,8 @@ public class SpotlightActivity extends Activity {
                         item.canUninstall = app.canUninstall;
                         item.intent = app.launchIntent;
                         int learned = getLearnedBoost(qLower, app.titleLower, "App") + getIdleAppBoost(app.titleLower);
-                        item.score = computeRankScore(s, 100, learned);
+                        // Exact name ("phone" -> Phone) always wins over learned favourites like PhonePe.
+                        item.score = app.titleLower.equals(qLower) ? 0 : computeRankScore(s, 100, learned);
                         inMemoryResults.add(item);
                         seenKeys.add(app.packageName + "|App");
                     }
@@ -1368,11 +1386,16 @@ public class SpotlightActivity extends Activity {
             }
         }
 
-        isFetchingIo = inMemoryResults.isEmpty();
+        final boolean hasContactsPerm = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        List<ChatContactEntry> memContacts = sChatContacts;
+        if (hasContactsPerm && memContacts != null) {
+            contactResults.addAll(searchContactsInMemory(memContacts, query, qLower, qVariants, 6));
+        }
+        isFetchingIo = inMemoryResults.isEmpty() && contactResults.isEmpty();
         rebuildAndRender(query);
 
-        // Stage 2 (parallel Contacts + Storage Files, debounced & rendered once both complete)
-        final boolean searchContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        // Stage 2 (Storage Files, plus Contacts from the DB only while the memory list is still loading)
+        final boolean searchContacts = hasContactsPerm && memContacts == null;
         final AtomicInteger remainingTasks = new AtomicInteger(searchContacts ? 2 : 1);
 
         pendingIoTask = () -> {
@@ -1500,7 +1523,7 @@ public class SpotlightActivity extends Activity {
         Set<String> seenAppPkgs = new HashSet<>();
         for (SearchItem item : inMemoryResults) {
             if ("App".equals(item.badge) && item.appPackage != null) {
-                if (seenAppPkgs.add(item.appPackage)) {
+                if (seenAppPkgs.add(item.appPackage + "|" + item.title)) {
                     merged.add(item);
                 }
                 continue;
@@ -1614,177 +1637,35 @@ public class SpotlightActivity extends Activity {
      * then category priority (1: Apps 100, 2: Contacts 200, 3: Settings 300, 4: Recent/Files 400+),
      * refined by learned usage boost.
      */
-    private static int computeRankScore(int matchRank, int categoryWeight, int learnedBoost) {
-        int tier;
-        if (matchRank <= 1) tier = 0;
-        else if (matchRank == 2) tier = 1;
-        else if (matchRank == 3) tier = 2;
-        else tier = 3;
-        return Math.max(1, tier * 1000 + categoryWeight - Math.min(490, learnedBoost));
-    }
-
-    /**
-     * Returns match rank (0=best, -1=no match), handling spaces/separators/compact names
-     * (e.g. "offer letter" matches "hclofferletter", "offer_letter.pdf", etc.).
-     */
-    private static int scoreMatch(String targetLower, String initials, String qLower) {
-        if (targetLower.startsWith(qLower)) return 0;
-        String targetCompact = stripSeparators(targetLower);
-        String qCompact = stripSeparators(qLower);
-        if (!qCompact.isEmpty() && targetCompact.startsWith(qCompact)) return 0;
-
-        if (targetLower.contains(" " + qLower)) return 1;
-        if (targetLower.contains(qLower) || (!qCompact.isEmpty() && targetCompact.contains(qCompact))) return 2;
-
-        // Multi-token match (all words present in target, even in different order or glued together)
-        if (qLower.indexOf(' ') >= 0) {
-            String[] tokens = qLower.trim().split("\\s+");
-            boolean allFound = true;
-            for (String tok : tokens) {
-                if (!tok.isEmpty() && !targetCompact.contains(stripSeparators(tok))) {
-                    allFound = false;
-                    break;
-                }
+    // Contacts from the in-memory list (already loaded for chat commands): no DB round trip per keystroke.
+    private List<SearchItem> searchContactsInMemory(List<ChatContactEntry> all, String query, String qLower,
+                                                    List<String> qVariants, int limit) {
+        List<SearchItem> out = new ArrayList<>();
+        Set<String> seenContacts = new HashSet<>();
+        String digitsOnly = stripDigitsAndSpaces(query);
+        for (ChatContactEntry e : all) {
+            int s = scoreMatchVariants(e.displayNameLower, e.initials, qVariants);
+            if (s < 0 && !digitsOnly.isEmpty() && e.phoneDigits.contains(digitsOnly)) {
+                s = e.phoneDigits.startsWith(digitsOnly) ? 1 : 2;
             }
-            if (allFound) return 2;
+            if (s < 0 || !seenContacts.add(e.contactId + "|" + e.phoneDigits)) continue;
+            Uri contactUri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_URI, String.valueOf(e.contactId));
+            SearchItem item = new SearchItem();
+            item.title = e.displayName;
+            item.subtitle = e.phone != null ? e.phone : "";
+            item.badge = "Contact";
+            item.contactUri = contactUri;
+            item.iconResId = R.drawable.ic_contact;
+            item.intent = new Intent(Intent.ACTION_VIEW, contactUri);
+            item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            item.score = computeRankScore(s, 200, getLearnedBoost(qLower, e.displayNameLower, "Contact"));
+            out.add(item);
         }
-
-        if (!qCompact.isEmpty() && initials.startsWith(qCompact)) return 3;
-        if (qCompact.length() >= 2 && isSubsequence(targetCompact, qCompact)) return 4;
-        return -1;
-    }
-
-    private static String stripSeparators(String s) {
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c != ' ' && c != '_' && c != '-' && c != '.') {
-                sb.append(c);
-            }
+        Collections.sort(out, Comparator.comparingInt(a -> a.score));
+        if (out.size() > limit) {
+            out.subList(limit, out.size()).clear();
         }
-        return sb.toString();
-    }
-
-    private static boolean isSubsequence(String target, String query) {
-        int qi = 0;
-        int qLen = query.length();
-        for (int ti = 0; ti < target.length() && qi < qLen; ti++) {
-            if (target.charAt(ti) == query.charAt(qi)) {
-                qi++;
-            }
-        }
-        return qi == qLen;
-    }
-
-    private static String extractInitials(String lower) {
-        StringBuilder sb = new StringBuilder();
-        boolean takeNext = true;
-        for (int i = 0; i < lower.length(); i++) {
-            char c = lower.charAt(i);
-            if (c == ' ' || c == '-' || c == '_') {
-                takeNext = true;
-            } else if (takeNext) {
-                sb.append(c);
-                takeNext = false;
-            }
-        }
-        return sb.toString();
-    }
-
-    private static String buildLikePattern(String query) {
-        String trimmed = query.trim();
-        // Multi-word or separator query: "offer letter" -> "%offer%letter%"
-        if (trimmed.contains(" ") || trimmed.contains("_") || trimmed.contains("-")) {
-            String[] parts = trimmed.split("[\\s_\\-]+");
-            StringBuilder sb = new StringBuilder("%");
-            for (String p : parts) {
-                if (!p.isEmpty()) {
-                    sb.append(p).append('%');
-                }
-            }
-            return sb.toString();
-        }
-        // Short single token: "rsm" -> "%r%s%m%"
-        if (trimmed.length() >= 2 && trimmed.length() <= 6 && !trimmed.contains("%") && !trimmed.contains("_")) {
-            StringBuilder sb = new StringBuilder("%");
-            for (int i = 0; i < trimmed.length(); i++) {
-                sb.append(trimmed.charAt(i)).append('%');
-            }
-            return sb.toString();
-        }
-        return "%" + trimmed + "%";
-    }
-
-    // Files are capped at the 24 newest rows, so no "%r%s%m%" subsequence pattern: it fills the cap with noise.
-    private static String buildFileLikePattern(String query) {
-        String trimmed = query.trim();
-        return trimmed.matches(".*[\\s_\\-].*") ? buildLikePattern(trimmed) : "%" + trimmed + "%";
-    }
-
-    private static List<String> expandNumberVariants(String qLower) {
-        List<String> variants = new ArrayList<>(3);
-        variants.add(qLower);
-
-        StringBuilder digitToWord = new StringBuilder();
-        StringBuilder wordToDigit = new StringBuilder();
-        String[] tokens = qLower.split("\\s+");
-        boolean hasD2W = false;
-        boolean hasW2D = false;
-
-        for (int i = 0; i < tokens.length; i++) {
-            String tok = tokens[i];
-            String w = null;
-            String d = null;
-            for (String[] pair : NUM_PAIRS) {
-                if (pair[0].equals(tok)) { w = pair[1]; break; }
-                if (pair[1].equals(tok)) { d = pair[0]; break; }
-            }
-            if (i > 0) {
-                digitToWord.append(' ');
-                wordToDigit.append(' ');
-            }
-            if (w != null) { digitToWord.append(w); hasD2W = true; } else { digitToWord.append(tok); }
-            if (d != null) { wordToDigit.append(d); hasW2D = true; } else { wordToDigit.append(tok); }
-        }
-        if (hasD2W) variants.add(digitToWord.toString());
-        if (hasW2D) variants.add(wordToDigit.toString());
-
-        // Also handle inline glued words like "oneplus" <-> "1plus" or "file1" <-> "fileone"
-        String gluedD2W = qLower;
-        String gluedW2D = qLower;
-        for (String[] pair : NUM_PAIRS) {
-            if (pair[0].length() == 1 && gluedD2W.contains(pair[0])) {
-                gluedD2W = gluedD2W.replace(pair[0], pair[1]);
-            }
-            if (gluedW2D.contains(pair[1])) {
-                gluedW2D = gluedW2D.replace(pair[1], pair[0]);
-            }
-        }
-        if (!variants.contains(gluedD2W)) variants.add(gluedD2W);
-        if (!variants.contains(gluedW2D)) variants.add(gluedW2D);
-        return variants;
-    }
-
-    private static int scoreMatchVariants(String targetLower, String initials, List<String> qVariants) {
-        int best = -1;
-        for (int i = 0; i < qVariants.size(); i++) {
-            int s = scoreMatch(targetLower, initials, qVariants.get(i));
-            if (s >= 0 && (best < 0 || s < best)) {
-                best = s;
-                if (best == 0) return 0;
-            }
-        }
-        return best;
-    }
-
-    private static String stripDigitsAndSpaces(String s) {
-        if (s == null) return "";
-        StringBuilder sb = new StringBuilder(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c >= '0' && c <= '9') sb.append(c);
-        }
-        return sb.toString();
+        return out;
     }
 
     private List<SearchItem> queryContacts(String query, String qLower, List<String> qVariants, int limit) {
@@ -2156,13 +2037,40 @@ public class SpotlightActivity extends Activity {
 
     private void confirmAndDelete(SearchItem item) {
         if (item == null || (item.filePath == null && item.mediaUri == null)) return;
-        String kind = item.isDirectory ? "folder" : "file";
+        if (!item.isDirectory || item.filePath == null) {
+            showDeleteDialog(item, "Delete file?", item.title + "\n\nThis is permanent and cannot be undone.");
+            return;
+        }
+        // Count off the UI thread: a big folder can take a while to walk.
+        IO_EXECUTOR.execute(() -> {
+            int n = countFiles(new File(item.filePath), 10000);
+            String count = n >= 10000 ? "10,000+" : String.valueOf(n);
+            mainHandler.post(() -> showDeleteDialog(item, "Delete folder?",
+                    item.title + "\n\nThis deletes " + count + " file(s) inside it, including all subfolders. "
+                            + "This is permanent and cannot be undone."));
+        });
+    }
+
+    private void showDeleteDialog(SearchItem item, String title, String message) {
+        if (isFinishing() || isDestroyed()) return;
         new AlertDialog.Builder(this)
-                .setTitle("Delete " + kind + "?")
-                .setMessage(item.title)
+                .setTitle(title)
+                .setMessage(message)
                 .setPositiveButton("Delete", (d, w) -> performDelete(item))
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private static int countFiles(File f, int cap) {
+        if (f.isFile()) return 1;
+        File[] children = f.listFiles();
+        if (children == null) return 0;
+        int n = 0;
+        for (File c : children) {
+            n += countFiles(c, cap - n);
+            if (n >= cap) return cap;
+        }
+        return n;
     }
 
     private void performDelete(SearchItem item) {
@@ -2517,11 +2425,10 @@ public class SpotlightActivity extends Activity {
                 boost += Math.min(300, ac * 60);
             } else {
                 // Prefix-learned boost: if user previously typed "whatsapp" and picked WhatsApp, typing "wh" boosts it
-                for (Map.Entry<String, Integer> e : assoc.entrySet()) {
-                    String k = e.getKey();
-                    int sep = k.indexOf("=>");
-                    if (sep > 0 && k.substring(sep + 2).equals(itemKey)) {
-                        String learnedQ = k.substring(0, sep);
+                List<Map.Entry<String, Integer>> learned = assocByItem(assoc).get(itemKey);
+                if (learned != null) {
+                    for (Map.Entry<String, Integer> e : learned) {
+                        String learnedQ = e.getKey();
                         if (learnedQ.startsWith(qLower) || qLower.startsWith(learnedQ)) {
                             boost += Math.min(160, e.getValue() * 32);
                             break;
@@ -2533,8 +2440,31 @@ public class SpotlightActivity extends Activity {
         return boost;
     }
 
+    private static Map<String, Integer> sAssocIndexSrc = null;
+    private static Map<String, List<Map.Entry<String, Integer>>> sAssocByItem = null;
+
+    // itemKey -> [(learned query, count)]. Rebuilt only when the assoc map is replaced
+    // (it is copy-on-write), instead of scanning the whole map for every item on every keystroke.
+    private static synchronized Map<String, List<Map.Entry<String, Integer>>> assocByItem(Map<String, Integer> assoc) {
+        if (assoc != sAssocIndexSrc) {
+            Map<String, List<Map.Entry<String, Integer>>> idx = new HashMap<>();
+            for (Map.Entry<String, Integer> e : assoc.entrySet()) {
+                String k = e.getKey();
+                int sep = k.indexOf("=>");
+                if (sep > 0) {
+                    idx.computeIfAbsent(k.substring(sep + 2), x -> new ArrayList<>())
+                            .add(new java.util.AbstractMap.SimpleImmutableEntry<>(k.substring(0, sep), e.getValue()));
+                }
+            }
+            sAssocByItem = idx;
+            sAssocIndexSrc = assoc;
+        }
+        return sAssocByItem;
+    }
+
     private void recordLearnedPattern(String query, SearchItem item) {
         if (item.title == null) return;
+        loadIdleLayerIfUpdated(this); // pick up the idle job's pruning before writing our copy back
         String titleLower = item.title.toLowerCase(Locale.ROOT);
         String itemKey = titleLower + "|" + (item.badge != null ? item.badge : "");
 
@@ -2584,6 +2514,9 @@ public class SpotlightActivity extends Activity {
         if (sIdleAppBoosts == null || sIdleInAppRecs == null || lastMs != sIdleLoadedAtMs) {
             sIdleInAppRecs = prefs.getString("idle_recommended_inapp", "");
             sIdleAppBoosts = loadCountMapStatic(ctx, "idle_app_boosts");
+            // The idle job may have pruned learned maps; reload so our stale copies don't overwrite that.
+            sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
+            sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
             sIdleLoadedAtMs = lastMs;
             sQueryCache.evictAll();
         }
@@ -3085,66 +3018,6 @@ public class SpotlightActivity extends Activity {
         });
     }
 
-    private String tryEvalMath(String expr) {
-        String s = expr.replaceAll("\\s+", "");
-        if (!s.matches("[0-9.+\\-*/()]{3,}") || !s.matches(".*[+\\-*/].*")) return null;
-        try {
-            double val = new Object() {
-                int pos = -1, ch;
-                void nextChar() { ch = (++pos < s.length()) ? s.charAt(pos) : -1; }
-                boolean eat(int charToEat) {
-                    if (ch == charToEat) { nextChar(); return true; }
-                    return false;
-                }
-                double parse() {
-                    nextChar();
-                    double x = parseExpression();
-                    if (pos < s.length()) throw new RuntimeException();
-                    return x;
-                }
-                double parseExpression() {
-                    double x = parseTerm();
-                    for (;;) {
-                        if (eat('+')) x += parseTerm();
-                        else if (eat('-')) x -= parseTerm();
-                        else return x;
-                    }
-                }
-                double parseTerm() {
-                    double x = parseFactor();
-                    for (;;) {
-                        if (eat('*')) x *= parseFactor();
-                        else if (eat('/')) x /= parseFactor();
-                        else return x;
-                    }
-                }
-                double parseFactor() {
-                    if (eat('+')) return parseFactor();
-                    if (eat('-')) return -parseFactor();
-                    double x;
-                    int startPos = this.pos;
-                    if (eat('(')) {
-                        x = parseExpression();
-                        if (!eat(')')) throw new RuntimeException();
-                    } else if ((ch >= '0' && ch <= '9') || ch == '.') {
-                        while ((ch >= '0' && ch <= '9') || ch == '.') nextChar();
-                        x = Double.parseDouble(s.substring(startPos, this.pos));
-                    } else {
-                        throw new RuntimeException();
-                    }
-                    return x;
-                }
-            }.parse();
-            if (Double.isNaN(val) || Double.isInfinite(val)) return null;
-            if (val == Math.floor(val) && Math.abs(val) < 1e12) {
-                return String.valueOf((long) val);
-            }
-            return String.format(Locale.US, "%.4f", val).replaceAll("0+$", "").replaceAll("\\.$", "");
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
     private final class ResultAdapter extends BaseAdapter {
         private final Drawable fallbackIcon = getDrawable(R.drawable.ic_search);
 
@@ -3166,11 +3039,15 @@ public class SpotlightActivity extends Activity {
             SearchItem item = displayedResults.get(position);
             Drawable icon = item.icon;
             if (icon == null && item.appPackage != null && !item.appPackage.isEmpty()) {
-                icon = iconCache.get(item.appPackage);
+                // Per-activity icon for apps, so Phone and Contacts (same package) look different.
+                android.content.ComponentName cn = (("App".equals(item.badge) || "Suggested".equals(item.badge)) && item.intent != null) ? item.intent.getComponent() : null;
+                String iconKey = cn != null ? cn.flattenToShortString() : item.appPackage;
+                icon = iconCache.get(iconKey);
                 if (icon == null) {
                     try {
-                        icon = getPackageManager().getApplicationIcon(item.appPackage);
-                        iconCache.put(item.appPackage, icon);
+                        icon = cn != null ? getPackageManager().getActivityIcon(cn)
+                                : getPackageManager().getApplicationIcon(item.appPackage);
+                        iconCache.put(iconKey, icon);
                     } catch (Exception ignored) {
                     }
                 }
