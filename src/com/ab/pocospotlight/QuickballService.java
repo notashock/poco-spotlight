@@ -131,15 +131,15 @@ public class QuickballService extends Service {
         dm = getResources().getDisplayMetrics();
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        // Match MIUI Quickball dimensions (63x137px @ 2.75x ≈ 23x50dp)
+        // Match MIUI Quickball proportions from screen recording
         arcW = dp(24);
         arcH = dp(50);
-        ballSize = dp(42);
-        edgeMargin = dp(8);
-        containerW = dp(54);
-        containerH = dp(54);
-        bubbleSize = dp(35);
-        arcRadius = dp(56);
+        ballSize = dp(44);
+        edgeMargin = dp(12);
+        containerW = dp(60);
+        containerH = dp(56);
+        bubbleSize = dp(40);
+        arcRadius = dp(66);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
         int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 3);
@@ -395,14 +395,14 @@ public class QuickballService extends Service {
 
         radialOverlay = new FrameLayout(this);
 
-        // Most recent (i = 0) sits on the bottom side (+80 deg) up to oldest (-80 deg)
+        // Most recent app (i = 0) sits at bottom (+90 deg) up to 5th (-90 deg)
         double[] anglesDeg;
         int n = recents.size();
-        if (n == 1) anglesDeg = new double[]{25};
-        else if (n == 2) anglesDeg = new double[]{45, -15};
-        else if (n == 3) anglesDeg = new double[]{62, 0, -62};
-        else if (n == 4) anglesDeg = new double[]{72, 24, -24, -72};
-        else anglesDeg = new double[]{80, 40, 0, -40, -80};
+        if (n == 1) anglesDeg = new double[]{0};
+        else if (n == 2) anglesDeg = new double[]{45, -45};
+        else if (n == 3) anglesDeg = new double[]{65, 0, -65};
+        else if (n == 4) anglesDeg = new double[]{78, 26, -26, -78};
+        else anglesDeg = new double[]{90, 45, 0, -45, -90};
 
         PackageManager pm = getPackageManager();
         int pad = dp(7);
@@ -608,8 +608,9 @@ public class QuickballService extends Service {
             if (line.isEmpty()) continue;
             String[] parts = line.split("\t", -1);
             if (parts.length >= 7 && !parts[6].isEmpty()) {
-                boolean isCurrentApp = currentFg != null && currentFg.equals(parts[3])
-                        && ("App".equals(parts[2]) || "Suggested".equals(parts[2]));
+                boolean isApp = "App".equals(parts[2]) || "Suggested".equals(parts[2]);
+                if (!isApp) continue;
+                boolean isCurrentApp = currentFg != null && currentFg.equals(parts[3]);
                 if (isCurrentApp) continue;
                 out.add(new String[]{parts[0], parts[2], parts[3], parts[6]});
                 if (out.size() >= 5) break;
