@@ -1212,7 +1212,8 @@ public class SpotlightActivity extends Activity {
                         item.badge = "Action";
                         item.actionId = act.actionId;
                         item.iconResId = R.drawable.ic_action;
-                        item.score = computeRankScore(s, 150, 0);
+                        int learned = getLearnedBoost(qLower, act.titleLower, "Action");
+                        item.score = computeRankScore(s, 150, learned);
                         inMemoryResults.add(item);
                     }
                 }
@@ -1460,7 +1461,7 @@ public class SpotlightActivity extends Activity {
                             + Math.min(80, appInAppHits * 6) + idleBoost;
                     inApp.score = appMentioned
                             ? computeRankScore(prio * 2, 180, learned)
-                            : computeRankScore(prio * 4, 800, learned);
+                            : computeRankScore(prio * 4, 800, Math.min(120, learned));
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
@@ -1520,7 +1521,7 @@ public class SpotlightActivity extends Activity {
         else if (matchRank == 2) tier = 1;
         else if (matchRank == 3) tier = 2;
         else tier = 3;
-        return Math.max(1, tier * 1000 + categoryWeight - Math.min(80, learnedBoost));
+        return Math.max(1, tier * 1000 + categoryWeight - Math.min(490, learnedBoost));
     }
 
     /**
@@ -1886,34 +1887,24 @@ public class SpotlightActivity extends Activity {
             }
             return;
         }
-        SearchItem topLaunchable = null;
         for (int i = displayedResults.size() - 1; i >= 0; i--) {
             SearchItem item = displayedResults.get(i);
             if ("...".equals(item.badge)) continue;
             if ("Web".equals(item.badge)) {
-                if (topLaunchable == null) {
-                    openGoogleSearch(currentQuery);
-                    return;
-                }
-                break;
+                openGoogleSearch(currentQuery);
+                return;
             }
             if (item.actionId != 0) {
+                recordLearnedPattern(currentQuery, item);
                 executeDeviceAction(item.actionId);
                 return;
             }
-            if (item.intent == null) continue;
-            if ("Play".equals(item.badge) || "App".equals(item.badge)
-                    || (isSlashCommand(currentQuery) && "In-App".equals(item.badge))) {
+            if (item.intent != null) {
                 launchSearchItem(item);
                 return;
             }
-            if (topLaunchable == null) {
-                topLaunchable = item;
-            }
         }
-        if (topLaunchable != null) {
-            launchSearchItem(topLaunchable);
-        } else if (!currentQuery.isEmpty()) {
+        if (!currentQuery.isEmpty()) {
             openGoogleSearch(currentQuery);
         }
     }
@@ -1947,6 +1938,7 @@ public class SpotlightActivity extends Activity {
     private void launchSearchItem(SearchItem item) {
         if (item == null) return;
         if (item.actionId != 0) {
+            recordLearnedPattern(currentQuery, item);
             executeDeviceAction(item.actionId);
             return;
         }
@@ -2335,7 +2327,7 @@ public class SpotlightActivity extends Activity {
         if (hits != null) {
             Integer c = hits.get(itemKey);
             if (c != null && c > 0) {
-                boost += Math.min(8, c * 2);
+                boost += Math.min(180, c * 18);
             }
         }
         Map<String, Integer> assoc = sLearnedAssoc;
@@ -2343,7 +2335,7 @@ public class SpotlightActivity extends Activity {
             String exactKey = qLower + "=>" + itemKey;
             Integer ac = assoc.get(exactKey);
             if (ac != null && ac > 0) {
-                boost += Math.min(24, ac * 8);
+                boost += Math.min(300, ac * 60);
             } else {
                 // Prefix-learned boost: if user previously typed "whatsapp" and picked WhatsApp, typing "wh" boosts it
                 for (Map.Entry<String, Integer> e : assoc.entrySet()) {
@@ -2352,7 +2344,7 @@ public class SpotlightActivity extends Activity {
                     if (sep > 0 && k.substring(sep + 2).equals(itemKey)) {
                         String learnedQ = k.substring(0, sep);
                         if (learnedQ.startsWith(qLower) || qLower.startsWith(learnedQ)) {
-                            boost += Math.min(12, e.getValue() * 4);
+                            boost += Math.min(160, e.getValue() * 32);
                             break;
                         }
                     }
