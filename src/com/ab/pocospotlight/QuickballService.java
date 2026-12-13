@@ -134,7 +134,7 @@ public class QuickballService extends Service {
             return;
         }
 
-        dm = getResources().getDisplayMetrics();
+        refreshRealMetrics();
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
         // Match MIUI Quickball proportions from screen recording
@@ -186,6 +186,7 @@ public class QuickballService extends Service {
                 SpotlightAccessibilityService.getOverlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT
         );
@@ -193,8 +194,8 @@ public class QuickballService extends Service {
             lp.layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.x = isOnRight ? (dm.widthPixels - containerW) : 0;
+        lp.gravity = Gravity.TOP | (isOnRight ? Gravity.END : Gravity.START);
+        lp.x = 0;
         lp.y = savedY;
 
         setupTouchBehavior();
@@ -213,7 +214,7 @@ public class QuickballService extends Service {
                 case MotionEvent.ACTION_DOWN:
                     handler.removeCallbacks(collapseToArcRunnable);
                     handler.removeCallbacks(longPressRunnable);
-                    startX = lp.x;
+                    startX = isOnRight ? (dm.widthPixels - containerW) : 0;
                     startY = lp.y;
                     touchStartX = event.getRawX();
                     touchStartY = event.getRawY();
@@ -230,6 +231,7 @@ public class QuickballService extends Service {
                     if (isRepositioning) {
                         int dx = Math.round(rawX - touchStartX);
                         int dy = Math.round(rawY - touchStartY);
+                        lp.gravity = Gravity.TOP | Gravity.START;
                         lp.x = Math.max(0, Math.min(dm.widthPixels - containerW, startX + dx));
                         lp.y = clampY(startY + dy);
                         wm.updateViewLayout(touchContainer, lp);
@@ -254,8 +256,9 @@ public class QuickballService extends Service {
                     if (isRepositioning) {
                         isRepositioning = false;
                         ballView.animate().scaleX(1.0f).scaleY(1.0f).setDuration(140).start();
-                        isOnRight = (lp.x + containerW / 2) >= (dm.widthPixels / 2);
-                        lp.x = isOnRight ? (dm.widthPixels - containerW) : 0;
+                        isOnRight = rawX >= (dm.widthPixels / 2f);
+                        lp.gravity = Gravity.TOP | (isOnRight ? Gravity.END : Gravity.START);
+                        lp.x = 0;
                         wm.updateViewLayout(touchContainer, lp);
                         updateSideAlignment();
                         prefs.edit()
@@ -394,8 +397,8 @@ public class QuickballService extends Service {
         int overlayW = arcRadius + bubbleSize + dp(168);
         int overlayH = arcRadius * 2 + bubbleSize + dp(48);
         int ballCenterX = isOnRight
-                ? (lp.x + containerW - edgeMargin - ballSize / 2)
-                : (lp.x + edgeMargin + ballSize / 2);
+                ? (dm.widthPixels - edgeMargin - ballSize / 2)
+                : (edgeMargin + ballSize / 2);
         int ballCenterY = lp.y + containerH / 2;
 
         radialLp = new WindowManager.LayoutParams(
@@ -404,6 +407,7 @@ public class QuickballService extends Service {
                 SpotlightAccessibilityService.getOverlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
                 PixelFormat.TRANSLUCENT
         );
@@ -565,8 +569,8 @@ public class QuickballService extends Service {
     private void updateRadialHover(float rawX, float rawY) {
         if (radialOverlay == null || radialBubbles.isEmpty() || radialAngles.isEmpty()) return;
         float ballCenterX = isOnRight
-                ? (lp.x + containerW - edgeMargin - ballSize / 2f)
-                : (lp.x + edgeMargin + ballSize / 2f);
+                ? (dm.widthPixels - edgeMargin - ballSize / 2f)
+                : (edgeMargin + ballSize / 2f);
         float ballCenterY = lp.y + containerH / 2f;
         float inwardX = isOnRight ? (ballCenterX - rawX) : (rawX - ballCenterX);
         float dy = rawY - ballCenterY;
@@ -713,13 +717,14 @@ public class QuickballService extends Service {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        dm = getResources().getDisplayMetrics();
+        refreshRealMetrics();
         if (wm != null && touchContainer != null && lp != null) {
             float yFrac = prefs.getFloat(KEY_QB_Y_FRAC, -1f);
             int targetY = (yFrac >= 0f && yFrac <= 1f)
                     ? Math.round(yFrac * dm.heightPixels)
                     : lp.y;
-            lp.x = isOnRight ? (dm.widthPixels - containerW) : 0;
+            lp.gravity = Gravity.TOP | (isOnRight ? Gravity.END : Gravity.START);
+            lp.x = 0;
             lp.y = clampY(targetY);
             try {
                 wm.updateViewLayout(touchContainer, lp);
@@ -730,6 +735,16 @@ public class QuickballService extends Service {
                 setBallOpenState(false);
                 morphToArc(false);
             }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void refreshRealMetrics() {
+        dm = new DisplayMetrics();
+        if (wm != null) {
+            wm.getDefaultDisplay().getRealMetrics(dm);
+        } else {
+            dm = getResources().getDisplayMetrics();
         }
     }
 
