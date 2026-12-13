@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -37,7 +38,7 @@ public class QuickballService extends Service {
     private static final String KEY_QB_Y = "quickball_y";
     private static final String KEY_RECENT_ITEMS = "recent_items";
 
-    private static final long IDLE_COLLAPSE_MS = 2800L;
+    private static final long IDLE_COLLAPSE_MS = 2400L;
     private static final long LONG_PRESS_MS = 300L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -46,6 +47,7 @@ public class QuickballService extends Service {
     private SharedPreferences prefs;
 
     private FrameLayout touchContainer;
+    private ImageView arcView;
     private ImageView ballView;
     private GradientDrawable ballBg;
     private WindowManager.LayoutParams lp;
@@ -62,8 +64,8 @@ public class QuickballService extends Service {
 
     private int containerW;
     private int containerH;
-    private int pillW;
-    private int pillH;
+    private int arcW;
+    private int arcH;
     private int ballSize;
     private int edgeMargin;
     private int bubbleSize;
@@ -71,7 +73,6 @@ public class QuickballService extends Service {
 
     private boolean isOnRight = true;
     private boolean isExpandedIcon = false;
-    private boolean wasExpandedAtDown = false;
     private boolean inRadialMenu = false;
     private boolean isRepositioning = false;
     private boolean moved = false;
@@ -81,7 +82,7 @@ public class QuickballService extends Service {
     private float touchStartX;
     private float touchStartY;
 
-    private final Runnable collapseToPillRunnable = () -> morphToPill(true);
+    private final Runnable collapseToArcRunnable = () -> morphToArc(true);
     private final Runnable longPressRunnable = this::enterRepositionMode;
 
     public static boolean isEnabled(Context ctx) {
@@ -130,23 +131,33 @@ public class QuickballService extends Service {
         dm = getResources().getDisplayMetrics();
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
 
-        pillW = dp(10);
-        pillH = dp(44);
-        ballSize = dp(40);
-        edgeMargin = dp(4);
-        containerW = dp(46);
-        containerH = dp(50);
+        // Match MIUI Quickball dimensions (63x137px @ 2.75x ≈ 23x50dp)
+        arcW = dp(24);
+        arcH = dp(50);
+        ballSize = dp(42);
+        edgeMargin = dp(8);
+        containerW = dp(54);
+        containerH = dp(54);
         bubbleSize = dp(35);
-        arcRadius = dp(52);
+        arcRadius = dp(56);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
-        int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 2);
+        int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 3);
 
         touchContainer = new FrameLayout(this);
+
+        // 1. MIUI-style slim curved edge crescent arc
+        arcView = new ImageView(this);
+        arcView.setImageResource(isOnRight ? R.drawable.ic_qb_arc_right : R.drawable.ic_qb_arc_left);
+        FrameLayout.LayoutParams arcLp = new FrameLayout.LayoutParams(arcW, arcH);
+        arcLp.gravity = Gravity.CENTER_VERTICAL | (isOnRight ? Gravity.END : Gravity.START);
+        touchContainer.addView(arcView, arcLp);
+
+        // 2. Expanded frosted espresso Quickball ring + search icon
         ballBg = new GradientDrawable();
+        ballBg.setShape(GradientDrawable.OVAL);
         ballBg.setColor(0xD91E1916);
-        ballBg.setStroke(dp(1), 0x66E8DDD3);
-        ballBg.setCornerRadius(dp(20));
+        ballBg.setStroke(dp(1), 0x88F5EDE4);
 
         ballView = new ImageView(this);
         ballView.setImageResource(R.drawable.ic_search);
@@ -154,9 +165,9 @@ public class QuickballService extends Service {
         int pad = dp(10);
         ballView.setPadding(pad, pad, pad, pad);
         ballView.setElevation(dp(8));
-
-        FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(pillW, pillH);
+        FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(ballSize, ballSize);
         bLp.gravity = Gravity.CENTER_VERTICAL | (isOnRight ? Gravity.END : Gravity.START);
+        bLp.setMargins(isOnRight ? 0 : edgeMargin, 0, isOnRight ? edgeMargin : 0, 0);
         touchContainer.addView(ballView, bLp);
 
         lp = new WindowManager.LayoutParams(
@@ -175,7 +186,7 @@ public class QuickballService extends Service {
 
         try {
             wm.addView(touchContainer, lp);
-            applyPillVisualsImmediate();
+            applyArcVisualsImmediate();
         } catch (Exception e) {
             stopSelf();
         }
@@ -185,13 +196,12 @@ public class QuickballService extends Service {
         touchContainer.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    handler.removeCallbacks(collapseToPillRunnable);
+                    handler.removeCallbacks(collapseToArcRunnable);
                     handler.removeCallbacks(longPressRunnable);
                     startX = lp.x;
                     startY = lp.y;
                     touchStartX = event.getRawX();
                     touchStartY = event.getRawY();
-                    wasExpandedAtDown = isExpandedIcon;
                     moved = false;
                     inRadialMenu = false;
                     isRepositioning = false;
@@ -218,7 +228,7 @@ public class QuickballService extends Service {
                     if (dist > dp(8)) {
                         moved = true;
                         handler.removeCallbacks(longPressRunnable);
-                        morphToIcon();
+                        morphToBall();
                         openRadialArc();
                     }
                     return true;
@@ -232,7 +242,7 @@ public class QuickballService extends Service {
                         isOnRight = (lp.x + containerW / 2) >= (dm.widthPixels / 2);
                         lp.x = isOnRight ? (dm.widthPixels - containerW) : 0;
                         wm.updateViewLayout(touchContainer, lp);
-                        updateBallGravity();
+                        updateSideAlignment();
                         prefs.edit()
                                 .putBoolean(KEY_QB_RIGHT, isOnRight)
                                 .putInt(KEY_QB_Y, lp.y)
@@ -253,12 +263,13 @@ public class QuickballService extends Service {
                         return true;
                     }
                     if (!moved && event.getAction() == MotionEvent.ACTION_UP) {
+                        morphToBall();
                         Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
                         launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
                         launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
                         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                         startActivity(launch);
-                        morphToPill(true);
+                        handler.postDelayed(() -> morphToArc(true), 260L);
                     } else {
                         scheduleCollapse();
                     }
@@ -271,74 +282,84 @@ public class QuickballService extends Service {
     private void enterRepositionMode() {
         if (moved || inRadialMenu) return;
         isRepositioning = true;
-        morphToIcon();
+        morphToBall();
         touchContainer.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        ballView.animate().scaleX(1.16f).scaleY(1.16f).setDuration(140).start();
+        ballView.animate().scaleX(1.18f).scaleY(1.18f).setDuration(150).start();
     }
 
-    private void applyPillVisualsImmediate() {
+    private void applyArcVisualsImmediate() {
         isExpandedIcon = false;
-        ballView.setImageAlpha(0);
-        ballView.setAlpha(0.48f);
-        FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) ballView.getLayoutParams();
-        fLp.width = pillW;
-        fLp.height = pillH;
-        fLp.gravity = Gravity.CENTER_VERTICAL | (isOnRight ? Gravity.END : Gravity.START);
-        fLp.setMargins(0, 0, 0, 0);
-        ballView.setLayoutParams(fLp);
-        ballBg.setCornerRadius(dp(6));
+        arcView.setAlpha(0.82f);
+        arcView.setScaleX(1f);
+        arcView.setScaleY(1f);
+        arcView.setTranslationX(0f);
+        ballView.setAlpha(0f);
+        ballView.setScaleX(0.35f);
+        ballView.setScaleY(0.35f);
+        ballView.setTranslationX(isOnRight ? dp(16) : -dp(16));
     }
 
-    private void updateBallGravity() {
-        FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) ballView.getLayoutParams();
-        fLp.gravity = Gravity.CENTER_VERTICAL | (isOnRight ? Gravity.END : Gravity.START);
-        ballView.setLayoutParams(fLp);
+    private void updateSideAlignment() {
+        arcView.setImageResource(isOnRight ? R.drawable.ic_qb_arc_right : R.drawable.ic_qb_arc_left);
+        FrameLayout.LayoutParams arcLp = (FrameLayout.LayoutParams) arcView.getLayoutParams();
+        arcLp.gravity = Gravity.CENTER_VERTICAL | (isOnRight ? Gravity.END : Gravity.START);
+        arcView.setLayoutParams(arcLp);
+
+        FrameLayout.LayoutParams bLp = (FrameLayout.LayoutParams) ballView.getLayoutParams();
+        bLp.gravity = Gravity.CENTER_VERTICAL | (isOnRight ? Gravity.END : Gravity.START);
+        bLp.setMargins(isOnRight ? 0 : edgeMargin, 0, isOnRight ? edgeMargin : 0, 0);
+        ballView.setLayoutParams(bLp);
     }
 
-    private void morphToIcon() {
-        if (isExpandedIcon) {
-            ballView.setAlpha(1.0f);
-            return;
-        }
+    private void morphToBall() {
+        if (isExpandedIcon) return;
         isExpandedIcon = true;
-        ballView.animate().alpha(1.0f).setDuration(150).start();
-        animateBallBounds(pillW, pillH, ballSize, ballSize, 255, dp(20), true);
+        arcView.animate()
+                .alpha(0f)
+                .scaleX(0.6f)
+                .scaleY(0.6f)
+                .translationX(isOnRight ? -dp(10) : dp(10))
+                .setDuration(140)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        ballView.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationX(0f)
+                .setDuration(220)
+                .setInterpolator(new OvershootInterpolator(1.25f))
+                .start();
     }
 
-    private void morphToPill(boolean animate) {
+    private void morphToArc(boolean animate) {
         if (!isExpandedIcon) return;
         isExpandedIcon = false;
         if (!animate) {
-            applyPillVisualsImmediate();
+            applyArcVisualsImmediate();
             return;
         }
-        ballView.animate().alpha(0.48f).setDuration(180).start();
-        animateBallBounds(ballSize, ballSize, pillW, pillH, 0, dp(6), false);
-    }
-
-    private void animateBallBounds(int fromW, int fromH, int toW, int toH,
-                                   int toIconAlpha, int toRadius, boolean overshoot) {
-        final int fromAlpha = ballView.getImageAlpha();
-        ValueAnimator anim = ValueAnimator.ofFloat(0f, 1f);
-        anim.setDuration(overshoot ? 200 : 180);
-        anim.setInterpolator(overshoot ? new OvershootInterpolator(1.1f) : new DecelerateInterpolator());
-        anim.addUpdateListener(a -> {
-            float f = (float) a.getAnimatedValue();
-            FrameLayout.LayoutParams fLp = (FrameLayout.LayoutParams) ballView.getLayoutParams();
-            fLp.width = Math.round(fromW + (toW - fromW) * f);
-            fLp.height = Math.round(fromH + (toH - fromH) * f);
-            int margin = overshoot ? Math.round(edgeMargin * f) : Math.round(edgeMargin * (1f - f));
-            fLp.setMargins(isOnRight ? 0 : margin, 0, isOnRight ? margin : 0, 0);
-            ballView.setLayoutParams(fLp);
-            ballView.setImageAlpha(Math.max(0, Math.min(255, Math.round(fromAlpha + (toIconAlpha - fromAlpha) * f))));
-            ballBg.setCornerRadius(toRadius);
-        });
-        anim.start();
+        ballView.animate()
+                .alpha(0f)
+                .scaleX(0.35f)
+                .scaleY(0.35f)
+                .translationX(isOnRight ? dp(16) : -dp(16))
+                .setDuration(170)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+        arcView.animate()
+                .alpha(0.82f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationX(0f)
+                .setDuration(200)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
     }
 
     private void scheduleCollapse() {
-        handler.removeCallbacks(collapseToPillRunnable);
-        handler.postDelayed(collapseToPillRunnable, IDLE_COLLAPSE_MS);
+        handler.removeCallbacks(collapseToArcRunnable);
+        handler.postDelayed(collapseToArcRunnable, IDLE_COLLAPSE_MS);
     }
 
     private void openRadialArc() {
@@ -443,12 +464,11 @@ public class QuickballService extends Service {
                     .scaleY(1f)
                     .alpha(1f)
                     .setStartDelay(i * 18L)
-                    .setDuration(200)
-                    .setInterpolator(new OvershootInterpolator(1.15f))
+                    .setDuration(210)
+                    .setInterpolator(new OvershootInterpolator(1.2f))
                     .start();
         }
 
-        // Hover name popup (shown with truncation when hovering searched/non-app items)
         hoverLabelView = new TextView(this);
         GradientDrawable lblBg = new GradientDrawable();
         lblBg.setColor(0xF01E1916);
@@ -489,7 +509,7 @@ public class QuickballService extends Service {
     private void updateRadialHover(float rawX, float rawY) {
         if (radialOverlay == null || radialBubbles.isEmpty()) return;
         int newHover = -1;
-        float bestDist = dp(32);
+        float bestDist = dp(34);
         int[] loc = new int[2];
         for (int i = 0; i < radialBubbles.size(); i++) {
             ImageView b = radialBubbles.get(i);
@@ -511,8 +531,8 @@ public class QuickballService extends Service {
                 bg.setStroke(dp(active ? 2 : 1), active ? 0xFFE5A96D : 0x55E8DDD3);
                 bg.setColor(active ? 0xFF2B221D : 0xEB1E1916);
                 b.animate()
-                        .scaleX(active ? 1.2f : 1.0f)
-                        .scaleY(active ? 1.2f : 1.0f)
+                        .scaleX(active ? 1.22f : 1.0f)
+                        .scaleY(active ? 1.22f : 1.0f)
                         .setDuration(100)
                         .start();
             }
@@ -619,7 +639,7 @@ public class QuickballService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        handler.removeCallbacks(collapseToPillRunnable);
+        handler.removeCallbacks(collapseToArcRunnable);
         handler.removeCallbacks(longPressRunnable);
         removeRadialOverlayImmediate();
         if (wm != null && touchContainer != null) {
