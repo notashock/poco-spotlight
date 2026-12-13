@@ -382,6 +382,15 @@ public class SpotlightActivity extends Activity {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            iconCache.evictAll();
+            sQueryCache.evictAll();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
         if (pendingIoTask != null) {
@@ -861,9 +870,10 @@ public class SpotlightActivity extends Activity {
     private static final int ACT_MEDIA_NEXT = 13;
     private static final int ACT_MEDIA_PREV = 14;
     private static final int ACT_PAYZAPP_GUARD = 15;
+    private static final int ACT_OPTIMIZER_LOGS = 16;
 
     private static List<ActionEntry> buildActionIndexStatic() {
-        List<ActionEntry> list = new ArrayList<>(15);
+        List<ActionEntry> list = new ArrayList<>(16);
         list.add(new ActionEntry("Volume Up", "Increase media volume", ACT_VOL_UP));
         list.add(new ActionEntry("Volume Down", "Decrease media volume", ACT_VOL_DOWN));
         list.add(new ActionEntry("Mute Volume", "Mute media audio", ACT_MUTE));
@@ -879,6 +889,7 @@ public class SpotlightActivity extends Activity {
         list.add(new ActionEntry("Next Song", "Skip to next track", ACT_MEDIA_NEXT));
         list.add(new ActionEntry("Previous Song", "Go back to previous track", ACT_MEDIA_PREV));
         list.add(new ActionEntry("PayZapp Pixelboard Guard", "Auto-disable Pixelboard in PayZapp (toggle)", ACT_PAYZAPP_GUARD));
+        list.add(new ActionEntry("Optimizer Logs", "View idle self-cleaner & LLM logs", ACT_OPTIMIZER_LOGS));
         return list;
     }
 
@@ -2141,10 +2152,30 @@ public class SpotlightActivity extends Activity {
                         Toast.makeText(this, nowOn ? "PayZapp Pixelboard Guard: ON" : "PayZapp Pixelboard Guard: OFF", Toast.LENGTH_SHORT).show();
                     }
                     return;
+                case ACT_OPTIMIZER_LOGS:
+                    showOptimizerLogsDialog();
+                    return;
             }
         } catch (Exception e) {
             Toast.makeText(this, "Action unavailable", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void showOptimizerLogsDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Idle Optimizer & Cleaner Logs")
+                .setMessage(IdleIndexOptimizerService.readLogs(this))
+                .setPositiveButton("Run Now", (d, w) -> IdleIndexOptimizerService.runNowAsync(this, () ->
+                        mainHandler.post(() -> {
+                            loadIdleLayerIfUpdated(this);
+                            showOptimizerLogsDialog();
+                        })))
+                .setNeutralButton("Clear", (d, w) -> {
+                    IdleIndexOptimizerService.clearLogs(this);
+                    Toast.makeText(this, "Logs cleared", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void dispatchMediaKey(AudioManager am, int keyCode, String label) {
