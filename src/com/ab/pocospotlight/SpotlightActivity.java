@@ -99,6 +99,8 @@ public class SpotlightActivity extends Activity {
     private static volatile String sIdleInAppRecs = null;
     private static volatile Map<String, Integer> sIdleAppBoosts = null;
     private static volatile long sIdleLoadedAtMs = -1L;
+    private static volatile boolean sPackagesDirty = false;
+    private static volatile int sLastLauncherCount = -1;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
     private static final String[][] NUM_PAIRS = new String[][]{
@@ -367,6 +369,7 @@ public class SpotlightActivity extends Activity {
     protected void onResume() {
         super.onResume();
         updatePermissionBanners();
+        refreshAppIndexesIfChanged();
         focusKeyboard();
     }
 
@@ -651,6 +654,31 @@ public class SpotlightActivity extends Activity {
                 ? Environment.isExternalStorageManager()
                 : checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
         filesBanner.setVisibility(hasFiles ? View.GONE : View.VISIBLE);
+    }
+
+    public static void invalidateAppIndexes() {
+        sPackagesDirty = true;
+        sQueryCache.evictAll();
+    }
+
+    private void refreshAppIndexesIfChanged() {
+        IO_EXECUTOR.execute(() -> {
+            PackageManager pm = getPackageManager();
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            int count = pm.queryIntentActivities(mainIntent, 0).size();
+            if (sPackagesDirty || sAppIndex == null || (sLastLauncherCount >= 0 && count != sLastLauncherCount)) {
+                sPackagesDirty = false;
+                sLastLauncherCount = count;
+                sAppIndex = buildAppIndexStatic(this);
+                sSearchableApps = buildSearchableAppsStatic(this);
+                sMediaPlayApps = buildMediaPlayAppsStatic(this);
+                sQueryCache.evictAll();
+                mainHandler.post(() -> onQueryChanged(currentQuery));
+            } else if (sLastLauncherCount < 0) {
+                sLastLauncherCount = count;
+            }
+        });
     }
 
     public static void prewarmIndexes(Context appCtx) {
