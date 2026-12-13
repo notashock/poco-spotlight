@@ -253,6 +253,7 @@ public class SpotlightActivity extends Activity {
     private TextView googleFallbackTitle;
     private TextView googleFallbackSubtitle;
     private View mediaControlCard;
+    private ImageView btnMediaPlayPause;
     private SeekBar mediaVolumeSeek;
     private TextView mediaVolumePct;
 
@@ -295,6 +296,7 @@ public class SpotlightActivity extends Activity {
         googleFallbackTitle = findViewById(R.id.google_fallback_title);
         googleFallbackSubtitle = findViewById(R.id.google_fallback_subtitle);
         mediaControlCard = findViewById(R.id.media_control_card);
+        btnMediaPlayPause = findViewById(R.id.btn_media_play_pause);
         mediaVolumeSeek = findViewById(R.id.media_volume_seek);
         mediaVolumePct = findViewById(R.id.media_volume_pct);
 
@@ -2205,10 +2207,13 @@ public class SpotlightActivity extends Activity {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
         findViewById(R.id.btn_media_prev).setOnClickListener(v ->
                 dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous track"));
-        findViewById(R.id.btn_media_play).setOnClickListener(v ->
-                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY, "Playing"));
-        findViewById(R.id.btn_media_pause).setOnClickListener(v ->
-                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PAUSE, "Paused"));
+        if (btnMediaPlayPause != null) {
+            btnMediaPlayPause.setOnClickListener(v -> {
+                boolean wasPlaying = am != null && am.isMusicActive();
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, wasPlaying ? "Paused" : "Playing");
+                btnMediaPlayPause.setImageResource(wasPlaying ? R.drawable.ic_media_play : R.drawable.ic_media_pause);
+            });
+        }
         findViewById(R.id.btn_media_next).setOnClickListener(v ->
                 dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT, "Next track"));
 
@@ -2246,6 +2251,9 @@ public class SpotlightActivity extends Activity {
         mediaVolumeSeek.setProgress(cur);
         if (mediaVolumePct != null) {
             mediaVolumePct.setText(Math.round((cur * 100f) / max) + "%");
+        }
+        if (btnMediaPlayPause != null) {
+            btnMediaPlayPause.setImageResource(am.isMusicActive() ? R.drawable.ic_media_pause : R.drawable.ic_media_play);
         }
     }
 
