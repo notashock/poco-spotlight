@@ -38,7 +38,7 @@ public class QuickballService extends Service {
     private static final String KEY_QB_Y = "quickball_y";
     private static final String KEY_RECENT_ITEMS = "recent_items";
 
-    private static final long IDLE_COLLAPSE_MS = 2400L;
+    private static final long IDLE_COLLAPSE_MS = 2800L;
     private static final long LONG_PRESS_MS = 300L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -509,6 +509,8 @@ public class QuickballService extends Service {
             ballView.setImageResource(R.drawable.ic_qb_close);
             ballView.setRotation(-90f);
             ballView.animate()
+                    .alpha(1f)
+                    .translationX(0f)
                     .rotation(0f)
                     .scaleX(0.82f)
                     .scaleY(0.82f)
@@ -519,6 +521,8 @@ public class QuickballService extends Service {
             ballView.setImageResource(R.drawable.ic_qb_circle);
             ballView.setRotation(-90f);
             ballView.animate()
+                    .alpha(1f)
+                    .translationX(0f)
                     .rotation(0f)
                     .scaleX(1.0f)
                     .scaleY(1.0f)
