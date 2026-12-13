@@ -59,6 +59,7 @@ public class QuickballService extends Service {
     private final List<String> radialIntentUris = new ArrayList<>();
     private final List<String> radialTitles = new ArrayList<>();
     private final List<String> radialBadges = new ArrayList<>();
+    private final List<Double> radialAngles = new ArrayList<>();
     private TextView hoverLabelView;
     private int hoveredIdx = -1;
 
@@ -373,6 +374,7 @@ public class QuickballService extends Service {
         radialIntentUris.clear();
         radialTitles.clear();
         radialBadges.clear();
+        radialAngles.clear();
 
         int overlayW = arcRadius + bubbleSize + dp(168);
         int overlayH = arcRadius * 2 + bubbleSize + dp(48);
@@ -417,6 +419,7 @@ public class QuickballService extends Service {
             radialTitles.add(title);
             radialBadges.add(badge);
             radialIntentUris.add(uri);
+            radialAngles.add(anglesDeg[i]);
 
             double rad = Math.toRadians(anglesDeg[i]);
             float dx = (float) (Math.cos(rad) * arcRadius) * (isOnRight ? -1f : 1f);
@@ -507,19 +510,25 @@ public class QuickballService extends Service {
     }
 
     private void updateRadialHover(float rawX, float rawY) {
-        if (radialOverlay == null || radialBubbles.isEmpty()) return;
+        if (radialOverlay == null || radialBubbles.isEmpty() || radialAngles.isEmpty()) return;
+        float ballCenterX = isOnRight
+                ? (lp.x + containerW - edgeMargin - ballSize / 2f)
+                : (lp.x + edgeMargin + ballSize / 2f);
+        float ballCenterY = lp.y + containerH / 2f;
+        float inwardX = isOnRight ? (ballCenterX - rawX) : (rawX - ballCenterX);
+        float dy = rawY - ballCenterY;
+        float distFromBall = (float) Math.hypot(inwardX, dy);
+
         int newHover = -1;
-        float bestDist = dp(34);
-        int[] loc = new int[2];
-        for (int i = 0; i < radialBubbles.size(); i++) {
-            ImageView b = radialBubbles.get(i);
-            b.getLocationOnScreen(loc);
-            float cx = loc[0] + b.getWidth() / 2f;
-            float cy = loc[1] + b.getHeight() / 2f;
-            float d = (float) Math.hypot(rawX - cx, rawY - cy);
-            if (d < bestDist) {
-                bestDist = d;
-                newHover = i;
+        if (distFromBall >= dp(22) && inwardX >= -dp(14)) {
+            double fingerDeg = Math.toDegrees(Math.atan2(dy, inwardX));
+            double bestDiff = 38.0;
+            for (int i = 0; i < radialAngles.size(); i++) {
+                double diff = Math.abs(fingerDeg - radialAngles.get(i));
+                if (diff < bestDiff) {
+                    bestDiff = diff;
+                    newHover = i;
+                }
             }
         }
         if (newHover != hoveredIdx) {
@@ -596,6 +605,7 @@ public class QuickballService extends Service {
         radialBgs.clear();
         radialTitles.clear();
         radialBadges.clear();
+        radialAngles.clear();
         hoverLabelView = null;
     }
 
