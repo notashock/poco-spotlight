@@ -10,9 +10,11 @@ import android.content.ContentUris;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
@@ -269,6 +271,8 @@ public class SpotlightActivity extends Activity {
     private boolean isClosing = false;
     private boolean isFetchingIo = false;
     private boolean pendingOpenCommand = false;
+    private boolean waitingForPortrait = false;
+    private final Runnable portraitFallbackRunnable = this::completePendingPortraitOpen;
 
     private SpeechRecognizer speechRecognizer;
     private boolean isListening = false;
@@ -279,6 +283,7 @@ public class SpotlightActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ensurePortraitMode();
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
         }
@@ -370,29 +375,93 @@ public class SpotlightActivity extends Activity {
         IdleIndexOptimizerService.scheduleIfNeeded(this);
         QuickballService.syncIfEnabled(this);
         updatePermissionBanners();
-        playFastPopIn();
         if (handleUnlockUriIntent(getIntent())) {
             return;
         }
+        startSearchPortraitAware(getIntent());
+    }
+
+    private void ensurePortraitMode() {
+        QuickballService.acquirePortraitLock(this);
+        try {
+            if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean isCurrentlyLandscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void startSearchPortraitAware(Intent intent) {
+        mainHandler.removeCallbacks(portraitFallbackRunnable);
+        if (isCurrentlyLandscape()) {
+            waitingForPortrait = true;
+            if (spotlightPanel != null) {
+                spotlightPanel.animate().cancel();
+                spotlightPanel.setAlpha(0f);
+                spotlightPanel.setVisibility(View.INVISIBLE);
+            }
+            mainHandler.postDelayed(portraitFallbackRunnable, 600L);
+            return;
+        }
+        waitingForPortrait = false;
+        revealSearchUi(intent);
+    }
+
+    private void completePendingPortraitOpen() {
+        if (!waitingForPortrait || isClosing || isFinishing()) return;
+        waitingForPortrait = false;
+        if (spotlightPanel != null) {
+            spotlightPanel.setVisibility(View.VISIBLE);
+        }
+        revealSearchUi(getIntent());
+    }
+
+    private void revealSearchUi(Intent intent) {
+        playFastPopIn();
         onQueryChanged("");
         focusKeyboard();
-        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_START_MIC, false)) {
+        if (intent != null && intent.getBooleanExtra(EXTRA_START_MIC, false)) {
             mainHandler.post(this::startVoiceSearch);
+        } else {
+            stopVoiceSearch();
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (waitingForPortrait && newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            mainHandler.removeCallbacks(portraitFallbackRunnable);
+            completePendingPortraitOpen();
         }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        ensurePortraitMode();
         updatePermissionBanners();
         refreshAppIndexesIfChanged();
-        focusKeyboard();
+        if (!waitingForPortrait) {
+            focusKeyboard();
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        mainHandler.removeCallbacks(portraitFallbackRunnable);
+        QuickballService.releasePortraitLock();
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && !isClosing) {
+        if (hasFocus && !isClosing && !waitingForPortrait) {
             focusKeyboard();
         }
     }
@@ -409,6 +478,8 @@ public class SpotlightActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        mainHandler.removeCallbacks(portraitFallbackRunnable);
+        QuickballService.releasePortraitLock();
         if (pendingIoTask != null) {
             mainHandler.removeCallbacks(pendingIoTask);
         }
@@ -420,6 +491,7 @@ public class SpotlightActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        ensurePortraitMode();
         isClosing = false;
         if (handleUnlockUriIntent(intent)) {
             return;
@@ -428,17 +500,7 @@ public class SpotlightActivity extends Activity {
             isUpdatingFromVoice = true;
             searchInput.setText("");
             isUpdatingFromVoice = false;
-            playFastPopIn();
-            if (handleUnlockUriIntent(getIntent())) {
-            return;
-        }
-        onQueryChanged("");
-            focusKeyboard();
-            if (intent != null && intent.getBooleanExtra(EXTRA_START_MIC, false)) {
-                mainHandler.post(this::startVoiceSearch);
-            } else {
-                stopVoiceSearch();
-            }
+            startSearchPortraitAware(intent);
         }
     }
 
@@ -449,6 +511,8 @@ public class SpotlightActivity extends Activity {
 
     @Override
     public void finish() {
+        mainHandler.removeCallbacks(portraitFallbackRunnable);
+        QuickballService.releasePortraitLock();
         if (isClosing || spotlightPanel == null) {
             super.finish();
             overridePendingTransition(0, 0);

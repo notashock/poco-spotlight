@@ -6,6 +6,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -88,6 +89,67 @@ public class QuickballService extends Service {
 
     private final Runnable collapseToArcRunnable = () -> morphToArc(true);
     private final Runnable longPressRunnable = this::enterRepositionMode;
+
+    private static View sPortraitLockView;
+    private static WindowManager sPortraitLockWm;
+
+    @SuppressWarnings("deprecation")
+    public static boolean isLandscape(Context ctx) {
+        if (ctx.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            return true;
+        }
+        try {
+            WindowManager w = (WindowManager) ctx.getSystemService(WINDOW_SERVICE);
+            if (w != null) {
+                DisplayMetrics metrics = new DisplayMetrics();
+                w.getDefaultDisplay().getRealMetrics(metrics);
+                return metrics.widthPixels > metrics.heightPixels;
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    public static void acquirePortraitLock(Context ctx) {
+        if (ctx == null || sPortraitLockView != null) return;
+        if (!Settings.canDrawOverlays(ctx) && !SpotlightAccessibilityService.isEnabled()) return;
+        try {
+            Context appCtx = ctx.getApplicationContext();
+            WindowManager w = (WindowManager) appCtx.getSystemService(WINDOW_SERVICE);
+            if (w == null) return;
+            View v = new View(appCtx);
+            WindowManager.LayoutParams p = new WindowManager.LayoutParams(
+                    1,
+                    1,
+                    SpotlightAccessibilityService.getOverlayWindowType(),
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+            );
+            p.gravity = Gravity.TOP | Gravity.START;
+            p.x = 0;
+            p.y = 0;
+            p.screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            w.addView(v, p);
+            sPortraitLockView = v;
+            sPortraitLockWm = w;
+        } catch (Exception ignored) {
+            sPortraitLockView = null;
+            sPortraitLockWm = null;
+        }
+    }
+
+    public static void releasePortraitLock() {
+        if (sPortraitLockView != null && sPortraitLockWm != null) {
+            try {
+                sPortraitLockWm.removeViewImmediate(sPortraitLockView);
+            } catch (Exception ignored) {
+            }
+        }
+        sPortraitLockView = null;
+        sPortraitLockWm = null;
+    }
 
     public static boolean isEnabled(Context ctx) {
         return ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_QUICKBALL_ON, false);
@@ -282,13 +344,7 @@ public class QuickballService extends Service {
                         return true;
                     }
                     if (!moved && event.getAction() == MotionEvent.ACTION_UP) {
-                        morphToBall();
-                        Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
-                        launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
-                        launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
-                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                        startActivity(launch);
-                        handler.postDelayed(() -> morphToArc(true), 260L);
+                        launchSearchPortraitFirst();
                     } else {
                         scheduleCollapse();
                     }
@@ -296,6 +352,37 @@ public class QuickballService extends Service {
             }
             return false;
         });
+    }
+
+    private void launchSearchPortraitFirst() {
+        morphToBall();
+        boolean wasLandscape = isLandscape(this);
+        acquirePortraitLock(this);
+        if (!wasLandscape) {
+            startSpotlightNow();
+            return;
+        }
+        final long deadline = System.currentTimeMillis() + 550L;
+        Runnable waitForPortrait = new Runnable() {
+            @Override
+            public void run() {
+                if (!isLandscape(QuickballService.this) || System.currentTimeMillis() >= deadline) {
+                    handler.postDelayed(QuickballService.this::startSpotlightNow, 60L);
+                } else {
+                    handler.postDelayed(this, 30L);
+                }
+            }
+        };
+        handler.postDelayed(waitForPortrait, 30L);
+    }
+
+    private void startSpotlightNow() {
+        Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
+        launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
+        launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        startActivity(launch);
+        handler.postDelayed(() -> morphToArc(true), 260L);
     }
 
     private void enterRepositionMode() {
