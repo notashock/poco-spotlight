@@ -445,6 +445,9 @@ public class SpotlightActivity extends Activity {
         super.onResume();
         ensurePortraitMode();
         updatePermissionBanners();
+        // Accessibility service also writes recent_items; reload so its entries show and aren't overwritten.
+        sRecentItems = loadRecentItems();
+        sQueryCache.evictAll();
         refreshAppIndexesIfChanged();
         if (!waitingForPortrait) {
             focusKeyboard();
@@ -1712,6 +1715,12 @@ public class SpotlightActivity extends Activity {
         return "%" + trimmed + "%";
     }
 
+    // Files are capped at the 24 newest rows, so no "%r%s%m%" subsequence pattern: it fills the cap with noise.
+    private static String buildFileLikePattern(String query) {
+        String trimmed = query.trim();
+        return trimmed.matches(".*[\\s_\\-].*") ? buildLikePattern(trimmed) : "%" + trimmed + "%";
+    }
+
     private static List<String> expandNumberVariants(String qLower) {
         List<String> variants = new ArrayList<>(3);
         variants.add(qLower);
@@ -1812,7 +1821,8 @@ public class SpotlightActivity extends Activity {
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC"
             );
             if (c != null) {
-                while (c.moveToNext() && out.size() < limit * 3) {
+                // Rank every row: the loose LIKE plus A-Z order would otherwise drop the best matches.
+                while (c.moveToNext()) {
                     long contactId = c.getLong(0);
                     String name = c.getString(1);
                     String number = c.getString(2);
@@ -1870,7 +1880,7 @@ public class SpotlightActivity extends Activity {
             for (int i = 0; i < qVariants.size(); i++) {
                 if (i > 0) nameOr.append(" OR ");
                 nameOr.append(MediaStore.Files.FileColumns.DISPLAY_NAME).append(" LIKE ?");
-                selArgsList.add(buildLikePattern(qVariants.get(i)));
+                selArgsList.add(buildFileLikePattern(qVariants.get(i)));
             }
             nameOr.append(") AND (")
                     .append(MediaStore.Files.FileColumns.RELATIVE_PATH).append(" IS NULL OR ")
@@ -2451,7 +2461,7 @@ public class SpotlightActivity extends Activity {
                 cleanField(queryUsed),
                 cleanField(intentUri)
         );
-        List<RecentEntry> list = (sRecentItems != null) ? new ArrayList<>(sRecentItems) : loadRecentItems();
+        List<RecentEntry> list = loadRecentItems(); // fresh read: the accessibility service writes this key too
         boolean entryIsApp = "App".equals(entry.badge) || "Suggested".equals(entry.badge);
         for (int i = list.size() - 1; i >= 0; i--) {
             RecentEntry ex = list.get(i);
