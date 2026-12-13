@@ -1195,7 +1195,7 @@ public class SpotlightActivity extends Activity {
                         int learned = getLearnedBoost(qLower, app.titleLower, "App") + getIdleAppBoost(app.titleLower);
                         item.score = computeRankScore(s, 100, learned);
                         inMemoryResults.add(item);
-                        seenKeys.add(app.titleLower + "|App");
+                        seenKeys.add(app.packageName + "|App");
                     }
                 }
             }
@@ -1341,7 +1341,7 @@ public class SpotlightActivity extends Activity {
             int appCount = 0;
             for (AppEntry app : rankedApps) {
                 if (appCount >= 5) break;
-                if (!seen.add(app.titleLower + "|App")) continue;
+                if (!seen.add(app.packageName + "|App")) continue;
                 SearchItem item = new SearchItem();
                 item.title = app.title;
                 item.subtitle = "Suggested app";
@@ -1403,7 +1403,10 @@ public class SpotlightActivity extends Activity {
         Set<String> seen = new HashSet<>(inMemoryResults.size() * 2);
         Set<String> seenAppPkgs = new HashSet<>();
         for (SearchItem item : inMemoryResults) {
-            if ("App".equals(item.badge) && item.appPackage != null && !seenAppPkgs.add(item.appPackage)) {
+            if ("App".equals(item.badge) && item.appPackage != null) {
+                if (seenAppPkgs.add(item.appPackage)) {
+                    merged.add(item);
+                }
                 continue;
             }
             if (seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge)) {
