@@ -590,10 +590,14 @@ public class QuickballService extends Service {
         List<String[]> out = new ArrayList<>();
         String raw = prefs.getString(KEY_RECENT_ITEMS, "");
         if (raw == null || raw.isEmpty()) return out;
+        String currentFg = SpotlightAccessibilityService.getCurrentForegroundPkg();
         for (String line : raw.split("\n")) {
             if (line.isEmpty()) continue;
             String[] parts = line.split("\t", -1);
             if (parts.length >= 7 && !parts[6].isEmpty()) {
+                boolean isCurrentApp = currentFg != null && currentFg.equals(parts[3])
+                        && ("App".equals(parts[2]) || "Suggested".equals(parts[2]));
+                if (isCurrentApp) continue;
                 out.add(new String[]{parts[0], parts[2], parts[3], parts[6]});
                 if (out.size() >= 5) break;
             }

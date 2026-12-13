@@ -32,7 +32,12 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     private static volatile SpotlightAccessibilityService sInstance = null;
     private static volatile boolean sGuardEnabled = false;
     private static volatile boolean sTrackRecents = false;
+    private static volatile String sCurrentForegroundPkg = null;
     private boolean isPayZappActive = false;
+
+    public static String getCurrentForegroundPkg() {
+        return sCurrentForegroundPkg;
+    }
     private String lastTrackedPkg = null;
     private final Map<String, String[]> appMetaCache = new HashMap<>();
 
@@ -134,6 +139,9 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             return;
         }
 
+        if (!"com.mi.android.globallauncher".equals(pkg)) {
+            sCurrentForegroundPkg = pkg;
+        }
         if (sTrackRecents && !"com.mi.android.globallauncher".equals(pkg) && !pkg.equals(lastTrackedPkg)) {
             lastTrackedPkg = pkg;
             recordForegroundAppSwitch(pkg);
