@@ -6,10 +6,15 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 public class SpotlightAccessibilityService extends AccessibilityService {
 
@@ -26,7 +31,14 @@ public class SpotlightAccessibilityService extends AccessibilityService {
 
     private static volatile SpotlightAccessibilityService sInstance = null;
     private static volatile boolean sGuardEnabled = false;
+    private static volatile boolean sTrackRecents = false;
     private boolean isPayZappActive = false;
+    private String lastTrackedPkg = null;
+    private final Map<String, String[]> appMetaCache = new HashMap<>();
+
+    public static void setQuickballTracking(boolean enabled) {
+        sTrackRecents = enabled;
+    }
 
     public static boolean isEnabled() {
         return sInstance != null;
@@ -94,6 +106,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         sInstance = this;
         sGuardEnabled = isPayZappGuardEnabled(this);
+        sTrackRecents = QuickballService.isEnabled(this);
         restorePixelboardIfNeeded();
     }
 
@@ -106,7 +119,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (!sGuardEnabled || event == null) return;
+        if ((!sGuardEnabled && !sTrackRecents) || event == null) return;
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkgCs = event.getPackageName();
         if (pkgCs == null) return;
@@ -120,6 +133,13 @@ public class SpotlightAccessibilityService extends AccessibilityService {
                 || getPackageName().equals(pkg)) {
             return;
         }
+
+        if (sTrackRecents && !"com.mi.android.globallauncher".equals(pkg) && !pkg.equals(lastTrackedPkg)) {
+            lastTrackedPkg = pkg;
+            recordForegroundAppSwitch(pkg);
+        }
+
+        if (!sGuardEnabled) return;
 
         if (PAYZAPP_PKG.equals(pkg)) {
             if (!isPayZappActive) {
@@ -188,6 +208,45 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             prefs.edit().putBoolean(KEY_GUARD_SWAPPED, false).apply();
         } catch (Exception ignored) {
         }
+    }
+
+    private void recordForegroundAppSwitch(String pkg) {
+        String[] meta = appMetaCache.get(pkg);
+        if (meta == null) {
+            try {
+                PackageManager pm = getPackageManager();
+                Intent launch = pm.getLaunchIntentForPackage(pkg);
+                if (launch == null) return;
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                String label = pm.getApplicationLabel(ai).toString().replace('\t', ' ').replace('\n', ' ');
+                if (label.isEmpty()) return;
+                meta = new String[]{label, launch.toUri(Intent.URI_INTENT_SCHEME)};
+                appMetaCache.put(pkg, meta);
+            } catch (Exception e) {
+                return;
+            }
+        }
+
+        String newRow = meta[0] + "\tApplication\tApp\t" + pkg + "\t\t\t" + meta[1];
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        String raw = prefs.getString("recent_items", "");
+        List<String> lines = new ArrayList<>();
+        lines.add(newRow);
+        if (raw != null && !raw.isEmpty()) {
+            for (String line : raw.split("\n")) {
+                if (line.isEmpty()) continue;
+                String[] parts = line.split("\t", -1);
+                if (parts.length >= 7) {
+                    boolean sameApp = pkg.equals(parts[3])
+                            && ("App".equals(parts[2]) || "Suggested".equals(parts[2]));
+                    if (sameApp) continue;
+                }
+                lines.add(line);
+                if (lines.size() >= 15) break;
+            }
+        }
+        prefs.edit().putString("recent_items", String.join("\n", lines)).apply();
     }
 
     @Override

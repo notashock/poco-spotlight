@@ -103,6 +103,7 @@ public class QuickballService extends Service {
                 .edit()
                 .putBoolean(KEY_QUICKBALL_ON, next)
                 .apply();
+        SpotlightAccessibilityService.setQuickballTracking(next);
         if (next) {
             if (Settings.canDrawOverlays(ctx)) {
                 ctx.startService(new Intent(ctx, QuickballService.class));
