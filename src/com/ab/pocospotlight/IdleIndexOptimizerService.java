@@ -28,7 +28,9 @@ public class IdleIndexOptimizerService extends JobService {
     private static final String KEY_LEARNED_ASSOC = "learned_assoc";
     private static final String KEY_IDLE_APP_RECS = "idle_recommended_apps";
     private static final String KEY_IDLE_INAPP_RECS = "idle_recommended_inapp";
+    private static final String KEY_IDLE_APP_BOOSTS = "idle_app_boosts";
     private static final String KEY_IDLE_BUCKET_PREFIX = "idle_bucket_";
+    private static final String KEY_IDLE_LAST_MS = "idle_last_optimized_ms";
 
     public static void scheduleIfNeeded(Context ctx) {
         JobScheduler js = (JobScheduler) ctx.getSystemService(JOB_SCHEDULER_SERVICE);
@@ -105,11 +107,38 @@ public class IdleIndexOptimizerService extends JobService {
         List<String> topApps = topKeys(appScores, 8);
         List<String> topInApp = topKeys(inAppScores, 6);
 
-        prefs.edit()
+        // Build compact idle boost layer (0..15) applied on top of real-time indexer scores
+        StringBuilder boostMap = new StringBuilder();
+        double maxAppScore = 1.0;
+        for (double v : appScores.values()) {
+            if (v > maxAppScore) maxAppScore = v;
+        }
+        for (Map.Entry<String, Double> e : appScores.entrySet()) {
+            int boost = (int) Math.min(15, Math.round((e.getValue() / maxAppScore) * 15.0));
+            if (boost > 0) {
+                if (boostMap.length() > 0) boostMap.append('\n');
+                boostMap.append(e.getKey()).append('\t').append(boost);
+            }
+        }
+
+        SharedPreferences.Editor ed = prefs.edit()
                 .putString(KEY_IDLE_APP_RECS, String.join("\n", topApps))
                 .putString(KEY_IDLE_INAPP_RECS, String.join("\n", topInApp))
+                .putString(KEY_IDLE_APP_BOOSTS, boostMap.toString())
                 .putString(KEY_IDLE_BUCKET_PREFIX + bucket, String.join("\n", topApps))
-                .apply();
+                .putLong(KEY_IDLE_LAST_MS, System.currentTimeMillis());
+
+        // Gently prune stale 1-hit associations when real-time table approaches cap
+        if (assoc.size() >= 85) {
+            StringBuilder pruned = new StringBuilder();
+            for (Map.Entry<String, Integer> e : assoc.entrySet()) {
+                if (e.getValue() <= 1) continue;
+                if (pruned.length() > 0) pruned.append('\n');
+                pruned.append(e.getKey()).append('\t').append(e.getValue());
+            }
+            ed.putString(KEY_LEARNED_ASSOC, pruned.toString());
+        }
+        ed.apply();
     }
 
     private static List<String> topKeys(Map<String, Double> scores, int limit) {

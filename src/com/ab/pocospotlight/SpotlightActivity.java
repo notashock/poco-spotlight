@@ -97,6 +97,8 @@ public class SpotlightActivity extends Activity {
     private static volatile Map<String, Integer> sLearnedAssoc = null;
     private static volatile Map<String, String> sPreferredChatNumber = null;
     private static volatile String sIdleInAppRecs = null;
+    private static volatile Map<String, Integer> sIdleAppBoosts = null;
+    private static volatile long sIdleLoadedAtMs = -1L;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
     private static final String[][] NUM_PAIRS = new String[][]{
@@ -659,10 +661,7 @@ public class SpotlightActivity extends Activity {
             if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
             if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
             if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(ctx, KEY_PREFERRED_CHAT);
-            if (sIdleInAppRecs == null) {
-                sIdleInAppRecs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .getString("idle_recommended_inapp", "");
-            }
+            loadIdleLayerIfUpdated(ctx);
             if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
             if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
@@ -678,10 +677,7 @@ public class SpotlightActivity extends Activity {
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
         if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(this, KEY_PREFERRED_CHAT);
-        if (sIdleInAppRecs == null) {
-            sIdleInAppRecs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                    .getString("idle_recommended_inapp", "");
-        }
+        loadIdleLayerIfUpdated(this);
         if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
         if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null
                 || sMediaPlayApps == null || sChatContacts == null) {
@@ -1107,7 +1103,7 @@ public class SpotlightActivity extends Activity {
                         item.appPackage = app.packageName;
                         item.canUninstall = app.canUninstall;
                         item.intent = app.launchIntent;
-                        int learned = getLearnedBoost(qLower, app.titleLower, "App");
+                        int learned = getLearnedBoost(qLower, app.titleLower, "App") + getIdleAppBoost(app.titleLower);
                         item.score = computeRankScore(s, 100, learned);
                         inMemoryResults.add(item);
                     }
@@ -1157,7 +1153,7 @@ public class SpotlightActivity extends Activity {
                         item.appPackage = app.packageName;
                         item.canUninstall = app.canUninstall;
                         item.intent = app.launchIntent;
-                        int learned = getLearnedBoost(qLower, app.titleLower, "App");
+                        int learned = getLearnedBoost(qLower, app.titleLower, "App") + getIdleAppBoost(app.titleLower);
                         item.score = computeRankScore(s, 100, learned);
                         inMemoryResults.add(item);
                         seenKeys.add(app.titleLower + "|App");
@@ -1296,10 +1292,10 @@ public class SpotlightActivity extends Activity {
         if (apps != null && !apps.isEmpty()) {
             List<AppEntry> rankedApps = new ArrayList<>(apps);
             rankedApps.sort((a, b) -> {
-                int ca = (hits != null && hits.containsKey(a.titleLower + "|App"))
-                        ? hits.get(a.titleLower + "|App") : 0;
-                int cb = (hits != null && hits.containsKey(b.titleLower + "|App"))
-                        ? hits.get(b.titleLower + "|App") : 0;
+                int ca = ((hits != null && hits.containsKey(a.titleLower + "|App"))
+                        ? hits.get(a.titleLower + "|App") : 0) + getIdleAppBoost(a.titleLower);
+                int cb = ((hits != null && hits.containsKey(b.titleLower + "|App"))
+                        ? hits.get(b.titleLower + "|App") : 0) + getIdleAppBoost(b.titleLower);
                 return Integer.compare(cb, ca);
             });
             int appCount = 0;
@@ -2345,6 +2341,24 @@ public class SpotlightActivity extends Activity {
             saveCountMap(KEY_LEARNED_ASSOC, assoc);
             sQueryCache.evictAll();
         }
+    }
+
+    private static void loadIdleLayerIfUpdated(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        long lastMs = prefs.getLong("idle_last_optimized_ms", 0L);
+        if (sIdleAppBoosts == null || sIdleInAppRecs == null || lastMs != sIdleLoadedAtMs) {
+            sIdleInAppRecs = prefs.getString("idle_recommended_inapp", "");
+            sIdleAppBoosts = loadCountMapStatic(ctx, "idle_app_boosts");
+            sIdleLoadedAtMs = lastMs;
+            sQueryCache.evictAll();
+        }
+    }
+
+    private static int getIdleAppBoost(String titleLower) {
+        Map<String, Integer> boosts = sIdleAppBoosts;
+        if (boosts == null || titleLower == null) return 0;
+        Integer v = boosts.get(titleLower);
+        return v != null ? v : 0;
     }
 
     private static Map<String, String> loadStringMapStatic(Context ctx, String prefKey) {
