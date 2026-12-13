@@ -253,19 +253,12 @@ public class QuickballService extends Service {
                         return true;
                     }
                     if (!moved && event.getAction() == MotionEvent.ACTION_UP) {
-                        if (!wasExpandedAtDown) {
-                            // Single tap on Pill -> expand Quickball icon
-                            morphToIcon();
-                            scheduleCollapse();
-                        } else {
-                            // Single tap on Quickball -> open Spotlight Search
-                            Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
-                            launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
-                            launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
-                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                            startActivity(launch);
-                            morphToPill(true);
-                        }
+                        Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
+                        launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
+                        launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                        startActivity(launch);
+                        morphToPill(true);
                     } else {
                         scheduleCollapse();
                     }
