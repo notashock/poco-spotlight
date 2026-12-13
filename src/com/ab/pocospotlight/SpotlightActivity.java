@@ -96,6 +96,7 @@ public class SpotlightActivity extends Activity {
     private static volatile Map<String, Integer> sLearnedHits = null;
     private static volatile Map<String, Integer> sLearnedAssoc = null;
     private static volatile Map<String, String> sPreferredChatNumber = null;
+    private static volatile String sIdleInAppRecs = null;
     private static final LruCache<String, List<SearchItem>> sQueryCache = new LruCache<>(24);
 
     private static final String[][] NUM_PAIRS = new String[][]{
@@ -350,6 +351,7 @@ public class SpotlightActivity extends Activity {
         });
 
         ensureIndexesLoaded();
+        IdleIndexOptimizerService.scheduleIfNeeded(this);
         updatePermissionBanners();
         playFastPopIn();
         onQueryChanged("");
@@ -657,6 +659,10 @@ public class SpotlightActivity extends Activity {
             if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(ctx, KEY_LEARNED_HITS);
             if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(ctx, KEY_LEARNED_ASSOC);
             if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(ctx, KEY_PREFERRED_CHAT);
+            if (sIdleInAppRecs == null) {
+                sIdleInAppRecs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .getString("idle_recommended_inapp", "");
+            }
             if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
             if (sSettingIndex == null) sSettingIndex = buildSettingShortcutsStatic(ctx.getPackageManager());
             if (sAppIndex == null) sAppIndex = buildAppIndexStatic(ctx);
@@ -672,6 +678,10 @@ public class SpotlightActivity extends Activity {
         if (sLearnedHits == null) sLearnedHits = loadCountMapStatic(this, KEY_LEARNED_HITS);
         if (sLearnedAssoc == null) sLearnedAssoc = loadCountMapStatic(this, KEY_LEARNED_ASSOC);
         if (sPreferredChatNumber == null) sPreferredChatNumber = loadStringMapStatic(this, KEY_PREFERRED_CHAT);
+        if (sIdleInAppRecs == null) {
+            sIdleInAppRecs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                    .getString("idle_recommended_inapp", "");
+        }
         if (sActionIndex == null) sActionIndex = buildActionIndexStatic();
         if (sSettingIndex == null || sAppIndex == null || sSearchableApps == null
                 || sMediaPlayApps == null || sChatContacts == null) {
@@ -688,11 +698,50 @@ public class SpotlightActivity extends Activity {
 
     private static List<AppEntry> buildSearchableAppsStatic(Context ctx) {
         PackageManager pm = ctx.getPackageManager();
-        Intent searchIntent = new Intent(Intent.ACTION_SEARCH);
-        List<ResolveInfo> infos = pm.queryIntentActivities(searchIntent, 0);
         String selfPkg = ctx.getPackageName();
         Set<String> seenPkgs = new HashSet<>();
         List<AppEntry> list = new ArrayList<>();
+
+        // Verified search deep-link URLs (preferred over generic ACTION_SEARCH which many apps ignore)
+        String[][] urlTargets = new String[][]{
+                {"com.google.android.youtube", "https://www.youtube.com/results?search_query=%s"},
+                {"com.google.android.apps.youtube.music", "https://music.youtube.com/search?q=%s"},
+                {"com.apple.android.music", "https://music.apple.com/in/search?term=%s"},
+                {"com.android.vending", "market://search?q=%s"},
+                {"in.amazon.mShop.android.shopping", "https://www.amazon.in/s?k=%s"},
+                {"com.amazon.mShop.android.shopping", "https://www.amazon.com/s?k=%s"},
+                {"com.flipkart.android", "https://www.flipkart.com/search?q=%s"},
+                {"com.meesho.supply", "https://www.meesho.com/search?q=%s"},
+                {"com.myntra.android", "https://www.myntra.com/%s"},
+                {"com.bigbasket.mobileapp", "https://www.bigbasket.com/ps/?q=%s"},
+                {"com.ril.ajio", "https://www.ajio.com/search/?text=%s"},
+                {"com.fsn.nds", "https://www.nykaa.com/search/result/?q=%s"},
+                {"com.grofers.customerapp", "https://blinkit.com/s/?q=%s"},
+                {"com.zeptoconsumerapp", "https://www.zeptonow.com/search?query=%s"},
+                {"com.jpl.jiomart", "https://www.jiomart.com/search/%s"},
+                {"in.swiggy.android", "https://www.swiggy.com/search?query=%s"},
+                {"in.swiggy.android.instamart", "https://www.swiggy.com/instamart"},
+                {"com.application.zomato", "https://www.zomato.com/search?q=%s"},
+                {"com.tatacliq", "https://www.tatacliq.com/search/?searchCategory=all&text=%s"}
+        };
+        for (String[] target : urlTargets) {
+            String pkg = target[0];
+            String urlTemplate = target[1];
+            if (seenPkgs.contains(pkg)) continue;
+            if (pm.getLaunchIntentForPackage(pkg) == null) continue;
+            try {
+                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                String label = pm.getApplicationLabel(ai).toString();
+                if (!label.isEmpty()) {
+                    seenPkgs.add(pkg);
+                    list.add(new AppEntry(label, pkg, null, false, urlTemplate));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        Intent searchIntent = new Intent(Intent.ACTION_SEARCH);
+        List<ResolveInfo> infos = pm.queryIntentActivities(searchIntent, 0);
         for (ResolveInfo info : infos) {
             if (info.activityInfo == null) continue;
             String pkg = info.activityInfo.packageName;
@@ -710,38 +759,6 @@ public class SpotlightActivity extends Activity {
             i.setPackage(pkg);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             list.add(new AppEntry(label, pkg, i, false));
-        }
-
-        // Also include installed shopping apps that use deep-link search URLs instead of ACTION_SEARCH
-        String[][] shoppingTargets = new String[][]{
-                {"in.amazon.mShop.android.shopping", "https://www.amazon.in/s?k=%s"},
-                {"com.amazon.mShop.android.shopping", "https://www.amazon.com/s?k=%s"},
-                {"com.flipkart.android", "https://www.flipkart.com/search?q=%s"},
-                {"com.myntra.android", "https://www.myntra.com/%s"},
-                {"com.ril.ajio", "https://www.ajio.com/search/?text=%s"},
-                {"com.fsn.nds", "https://www.nykaa.com/search/result/?q=%s"},
-                {"com.grofers.customerapp", "https://blinkit.com/s/?q=%s"},
-                {"com.zeptoconsumerapp", "https://www.zeptonow.com/search?query=%s"},
-                {"com.jpl.jiomart", "https://www.jiomart.com/search/%s"},
-                {"in.swiggy.android", "https://www.swiggy.com/search?query=%s"},
-                {"in.swiggy.android.instamart", "https://www.swiggy.com/instamart"},
-                {"com.application.zomato", "https://www.zomato.com/search?q=%s"},
-                {"com.tatacliq", "https://www.tatacliq.com/search/?searchCategory=all&text=%s"}
-        };
-        for (String[] target : shoppingTargets) {
-            String pkg = target[0];
-            String urlTemplate = target[1];
-            if (seenPkgs.contains(pkg)) continue;
-            if (pm.getLaunchIntentForPackage(pkg) == null) continue;
-            try {
-                ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-                String label = pm.getApplicationLabel(ai).toString();
-                if (!label.isEmpty()) {
-                    seenPkgs.add(pkg);
-                    list.add(new AppEntry(label, pkg, null, false, urlTemplate));
-                }
-            } catch (Exception ignored) {
-            }
         }
 
         list.sort((a, b) -> Integer.compare(searchablePriority(a.packageName), searchablePriority(b.packageName)));
@@ -788,10 +805,11 @@ public class SpotlightActivity extends Activity {
         mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> infos = pm.queryIntentActivities(mainIntent, 0);
         String selfPkg = ctx.getPackageName();
+        Set<String> seenPkgs = new HashSet<>();
         List<AppEntry> list = new ArrayList<>(infos.size());
         for (ResolveInfo info : infos) {
             String pkg = info.activityInfo.packageName;
-            if (selfPkg.equals(pkg)) continue;
+            if (selfPkg.equals(pkg) || !seenPkgs.add(pkg)) continue;
             Intent launch = pm.getLaunchIntentForPackage(pkg);
             if (launch == null) continue;
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -1228,10 +1246,10 @@ public class SpotlightActivity extends Activity {
             }
         }
 
-        isFetchingIo = true;
+        isFetchingIo = inMemoryResults.isEmpty();
         rebuildAndRender(query);
 
-        // Stage 2 (parallel Contacts + Storage Files, streamed as each finishes)
+        // Stage 2 (parallel Contacts + Storage Files, debounced & rendered once both complete)
         final boolean searchContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
         final AtomicInteger remainingTasks = new AtomicInteger(searchContacts ? 2 : 1);
 
@@ -1247,8 +1265,8 @@ public class SpotlightActivity extends Activity {
                         contactResults.addAll(contacts);
                         if (remainingTasks.decrementAndGet() == 0) {
                             isFetchingIo = false;
+                            rebuildAndRender(query);
                         }
-                        rebuildAndRender(query);
                     });
                 });
             }
@@ -1261,12 +1279,12 @@ public class SpotlightActivity extends Activity {
                     fileResults.addAll(files);
                     if (remainingTasks.decrementAndGet() == 0) {
                         isFetchingIo = false;
+                        rebuildAndRender(query);
                     }
-                    rebuildAndRender(query);
                 });
             });
         };
-        mainHandler.postDelayed(pendingIoTask, 25);
+        mainHandler.postDelayed(pendingIoTask, 110);
     }
 
     private void showEmptySuggestions() {
@@ -1347,9 +1365,14 @@ public class SpotlightActivity extends Activity {
         List<SearchItem> merged = new ArrayList<>(
                 inMemoryResults.size() + contactResults.size() + fileResults.size() + 1);
         Set<String> seen = new HashSet<>(inMemoryResults.size() * 2);
+        Set<String> seenAppPkgs = new HashSet<>();
         for (SearchItem item : inMemoryResults) {
-            merged.add(item);
-            seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge);
+            if ("App".equals(item.badge) && item.appPackage != null && !seenAppPkgs.add(item.appPackage)) {
+                continue;
+            }
+            if (seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge)) {
+                merged.add(item);
+            }
         }
         for (SearchItem item : contactResults) {
             if (seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge)) {
@@ -1381,6 +1404,7 @@ public class SpotlightActivity extends Activity {
                 List<SearchItem> inAppScored = new ArrayList<>();
                 String qLower = query.toLowerCase(Locale.ROOT);
                 Map<String, Integer> hits = sLearnedHits;
+                String idleInAppRaw = (sIdleInAppRecs != null) ? sIdleInAppRecs : "";
                 for (AppEntry app : searchable) {
                     int prio = searchablePriority(app.packageName);
                     if (prio > 3) continue;
@@ -1392,12 +1416,15 @@ public class SpotlightActivity extends Activity {
                     inApp.intent = buildInAppSearchIntent(app, query);
                     int appInAppHits = (hits != null && hits.containsKey("inapp:" + app.packageName))
                             ? hits.get("inapp:" + app.packageName) : 0;
-                    int learned = getLearnedBoost(qLower, app.titleLower, "In-App") + Math.min(40, appInAppHits * 4);
-                    inApp.score = computeRankScore(prio * 2, 700, learned);
+                    int idleBoost = idleInAppRaw.contains(app.packageName) ? 12 : 0;
+                    int learned = getLearnedBoost(qLower, app.titleLower, "In-App")
+                            + Math.min(80, appInAppHits * 6) + idleBoost;
+                    inApp.score = computeRankScore(prio * 4, 700, learned);
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
                 int limit = Math.min(6, inAppScored.size());
+                // Add most-used first so after Collections.reverse() it sits at the bottom right above the search bar
                 for (int i = 0; i < limit; i++) {
                     displayedResults.add(inAppScored.get(i));
                 }
@@ -2283,10 +2310,11 @@ public class SpotlightActivity extends Activity {
         Map<String, Integer> hits = (sLearnedHits != null) ? new HashMap<>(sLearnedHits) : loadCountMap(KEY_LEARNED_HITS);
         int h = hits.containsKey(itemKey) ? hits.get(itemKey) : 0;
         hits.put(itemKey, Math.min(50, h + 1));
-        if ("In-App".equals(item.badge) && item.appPackage != null && !item.appPackage.isEmpty()) {
+        if (("In-App".equals(item.badge) || isSlashCommand(query))
+                && item.appPackage != null && !item.appPackage.isEmpty()) {
             String appHitKey = "inapp:" + item.appPackage;
             int ah = hits.containsKey(appHitKey) ? hits.get(appHitKey) : 0;
-            hits.put(appHitKey, Math.min(50, ah + 1));
+            hits.put(appHitKey, Math.min(60, ah + 3));
         }
         if ("Chat".equals(item.badge) && item.appPackage != null && item.folderKey != null && !item.folderKey.isEmpty()) {
             int inIdx = item.title.toLowerCase(Locale.ROOT).lastIndexOf(" in ");
@@ -2612,15 +2640,26 @@ public class SpotlightActivity extends Activity {
         }
         item.badge = "Play";
         item.appPackage = app.packageName;
-        Intent pi = new Intent(isMediaIntent
-                ? MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
-                : app.launchIntent.getAction());
-        pi.setPackage(app.packageName);
-        pi.putExtra(SearchManager.QUERY, song);
-        if (isMediaIntent) {
-            pi.putExtra(MediaStore.EXTRA_MEDIA_TITLE, song);
-            pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS,
-                    "library".equals(mode) ? "vnd.android.cursor.item/playlist" : "vnd.android.cursor.item/audio");
+        Intent pi;
+        if ("com.apple.android.music".equals(app.packageName)) {
+            pi = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://music.apple.com/in/search?term=" + Uri.encode(song)));
+            pi.setPackage(app.packageName);
+        } else if ("com.google.android.apps.youtube.music".equals(app.packageName) && "library".equals(mode)) {
+            pi = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://music.youtube.com/search?q=" + Uri.encode(song)));
+            pi.setPackage(app.packageName);
+        } else {
+            pi = new Intent(isMediaIntent
+                    ? MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH
+                    : app.launchIntent.getAction());
+            pi.setPackage(app.packageName);
+            pi.putExtra(SearchManager.QUERY, song);
+            if (isMediaIntent) {
+                pi.putExtra(MediaStore.EXTRA_MEDIA_TITLE, song);
+                pi.putExtra(MediaStore.EXTRA_MEDIA_FOCUS,
+                        "library".equals(mode) ? "vnd.android.cursor.item/playlist" : "vnd.android.cursor.item/audio");
+            }
         }
         pi.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         item.intent = pi;
