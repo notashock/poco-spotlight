@@ -496,8 +496,30 @@ public class QuickballService extends Service {
 
         try {
             wm.addView(radialOverlay, radialLp);
+            setBallOpenState(true);
         } catch (Exception ignored) {
             inRadialMenu = false;
+        }
+    }
+
+    private void setBallOpenState(boolean radialOpen) {
+        if (ballView == null) return;
+        if (radialOpen) {
+            ballView.setImageResource(R.drawable.ic_qb_close);
+            ballView.animate()
+                    .scaleX(0.78f)
+                    .scaleY(0.78f)
+                    .setDuration(160)
+                    .setInterpolator(new DecelerateInterpolator())
+                    .start();
+        } else {
+            ballView.setImageResource(R.drawable.ic_qb_circle);
+            ballView.animate()
+                    .scaleX(1.0f)
+                    .scaleY(1.0f)
+                    .setDuration(190)
+                    .setInterpolator(new OvershootInterpolator(1.2f))
+                    .start();
         }
     }
 
@@ -567,6 +589,7 @@ public class QuickballService extends Service {
 
     private void closeRadialArc(Runnable onClosed) {
         inRadialMenu = false;
+        setBallOpenState(false);
         if (radialOverlay == null || radialBubbles.isEmpty()) {
             removeRadialOverlayImmediate();
             if (onClosed != null) onClosed.run();
