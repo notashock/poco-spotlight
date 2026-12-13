@@ -135,12 +135,12 @@ public class QuickballService extends Service {
         // Match MIUI Quickball proportions from screen recording
         arcW = dp(24);
         arcH = dp(50);
-        ballSize = dp(44);
-        edgeMargin = dp(12);
-        containerW = dp(60);
-        containerH = dp(56);
-        bubbleSize = dp(40);
-        arcRadius = dp(66);
+        ballSize = dp(42);
+        edgeMargin = dp(4);
+        containerW = dp(50);
+        containerH = dp(52);
+        bubbleSize = dp(38);
+        arcRadius = dp(54);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
         int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 3);
@@ -161,7 +161,7 @@ public class QuickballService extends Service {
         ballBg.setStroke(dp(1), 0x88F5EDE4);
 
         ballView = new ImageView(this);
-        ballView.setImageResource(R.drawable.ic_search);
+        ballView.setImageResource(R.drawable.ic_qb_circle);
         ballView.setBackground(ballBg);
         int pad = dp(10);
         ballView.setPadding(pad, pad, pad, pad);
