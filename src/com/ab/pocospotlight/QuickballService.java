@@ -13,6 +13,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -23,6 +24,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -53,7 +55,9 @@ public class QuickballService extends Service {
     private final List<ImageView> radialBubbles = new ArrayList<>();
     private final List<GradientDrawable> radialBgs = new ArrayList<>();
     private final List<String> radialIntentUris = new ArrayList<>();
-    private final List<float[]> radialTargetOffsets = new ArrayList<>();
+    private final List<String> radialTitles = new ArrayList<>();
+    private final List<String> radialBadges = new ArrayList<>();
+    private TextView hoverLabelView;
     private int hoveredIdx = -1;
 
     private int containerW;
@@ -131,8 +135,8 @@ public class QuickballService extends Service {
         edgeMargin = dp(4);
         containerW = dp(46);
         containerH = dp(50);
-        bubbleSize = dp(42);
-        arcRadius = dp(60);
+        bubbleSize = dp(35);
+        arcRadius = dp(52);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
         int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 2);
@@ -344,7 +348,7 @@ public class QuickballService extends Service {
     }
 
     private void openRadialArc() {
-        List<String[]> recents = loadTop3Recents();
+        List<String[]> recents = loadTop5Recents();
         if (recents.isEmpty()) return;
 
         removeRadialOverlayImmediate();
@@ -352,48 +356,56 @@ public class QuickballService extends Service {
         radialBubbles.clear();
         radialBgs.clear();
         radialIntentUris.clear();
-        radialTargetOffsets.clear();
+        radialTitles.clear();
+        radialBadges.clear();
 
-        int overlaySize = arcRadius * 2 + bubbleSize + dp(24);
+        int overlayW = arcRadius + bubbleSize + dp(168);
+        int overlayH = arcRadius * 2 + bubbleSize + dp(48);
         int ballCenterX = isOnRight
                 ? (lp.x + containerW - edgeMargin - ballSize / 2)
                 : (lp.x + edgeMargin + ballSize / 2);
         int ballCenterY = lp.y + containerH / 2;
 
         radialLp = new WindowManager.LayoutParams(
-                overlaySize,
-                overlaySize,
+                overlayW,
+                overlayH,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
         );
         radialLp.gravity = Gravity.TOP | Gravity.START;
-        radialLp.x = ballCenterX - overlaySize / 2;
-        radialLp.y = ballCenterY - overlaySize / 2;
+        radialLp.x = isOnRight ? (ballCenterX - (overlayW - bubbleSize / 2 - dp(12))) : (ballCenterX - bubbleSize / 2 - dp(12));
+        radialLp.y = ballCenterY - overlayH / 2;
 
         radialOverlay = new FrameLayout(this);
 
-        // Arrange 3 items in a smooth arc around the Quickball pointing inward from the screen edge
-        double[] anglesDeg = (recents.size() == 1)
-                ? new double[]{0}
-                : (recents.size() == 2)
-                ? new double[]{-36, 36}
-                : new double[]{-58, 0, 58};
+        // Most recent (i = 0) sits on the bottom side (+80 deg) up to oldest (-80 deg)
+        double[] anglesDeg;
+        int n = recents.size();
+        if (n == 1) anglesDeg = new double[]{25};
+        else if (n == 2) anglesDeg = new double[]{45, -15};
+        else if (n == 3) anglesDeg = new double[]{62, 0, -62};
+        else if (n == 4) anglesDeg = new double[]{72, 24, -24, -72};
+        else anglesDeg = new double[]{80, 40, 0, -40, -80};
 
         PackageManager pm = getPackageManager();
-        int pad = dp(9);
-        int center = overlaySize / 2 - bubbleSize / 2;
+        int pad = dp(7);
+        int originX = isOnRight ? (overlayW - bubbleSize - dp(12)) : dp(12);
+        int originY = overlayH / 2 - bubbleSize / 2;
 
-        for (int i = 0; i < recents.size(); i++) {
-            String pkg = recents.get(i)[1];
-            String uri = recents.get(i)[2];
+        for (int i = 0; i < n; i++) {
+            String title = recents.get(i)[0];
+            String badge = recents.get(i)[1];
+            String pkg = recents.get(i)[2];
+            String uri = recents.get(i)[3];
+            radialTitles.add(title);
+            radialBadges.add(badge);
             radialIntentUris.add(uri);
 
             double rad = Math.toRadians(anglesDeg[i]);
             float dx = (float) (Math.cos(rad) * arcRadius) * (isOnRight ? -1f : 1f);
             float dy = (float) (Math.sin(rad) * arcRadius);
-            radialTargetOffsets.add(new float[]{dx, dy});
 
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
@@ -412,16 +424,19 @@ public class QuickballService extends Service {
                 } catch (Exception ignored) {
                 }
             }
-            bubble.setImageDrawable(icon != null ? icon : getDrawable(R.drawable.ic_search));
+            if (icon != null) {
+                bubble.setImageDrawable(icon);
+            } else {
+                bubble.setImageResource(pickRecentFallbackIcon(badge));
+            }
 
             FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(bubbleSize, bubbleSize);
             bLp.gravity = Gravity.TOP | Gravity.START;
-            bLp.leftMargin = center;
-            bLp.topMargin = center;
+            bLp.leftMargin = originX;
+            bLp.topMargin = originY;
             radialOverlay.addView(bubble, bLp);
             radialBubbles.add(bubble);
 
-            // Start right inside the Quickball icon and spring out along the arc
             bubble.setAlpha(0f);
             bubble.setScaleX(0.25f);
             bubble.setScaleY(0.25f);
@@ -433,11 +448,34 @@ public class QuickballService extends Service {
                     .scaleX(1f)
                     .scaleY(1f)
                     .alpha(1f)
-                    .setStartDelay(i * 25L)
-                    .setDuration(220)
-                    .setInterpolator(new OvershootInterpolator(1.2f))
+                    .setStartDelay(i * 18L)
+                    .setDuration(200)
+                    .setInterpolator(new OvershootInterpolator(1.15f))
                     .start();
         }
+
+        // Hover name popup (shown with truncation when hovering searched/non-app items)
+        hoverLabelView = new TextView(this);
+        GradientDrawable lblBg = new GradientDrawable();
+        lblBg.setColor(0xF01E1916);
+        lblBg.setStroke(dp(1), 0x55E8DDD3);
+        lblBg.setCornerRadius(dp(12));
+        hoverLabelView.setBackground(lblBg);
+        hoverLabelView.setTextColor(0xFFF5EDE4);
+        hoverLabelView.setTextSize(11);
+        hoverLabelView.setSingleLine(true);
+        hoverLabelView.setEllipsize(TextUtils.TruncateAt.END);
+        hoverLabelView.setMaxWidth(dp(145));
+        hoverLabelView.setPadding(dp(10), dp(5), dp(10), dp(5));
+        hoverLabelView.setElevation(dp(12));
+        hoverLabelView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams lblLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        lblLp.gravity = Gravity.TOP | (isOnRight ? Gravity.START : Gravity.END);
+        lblLp.topMargin = dp(8);
+        lblLp.leftMargin = dp(6);
+        lblLp.rightMargin = dp(6);
+        radialOverlay.addView(hoverLabelView, lblLp);
 
         try {
             wm.addView(radialOverlay, radialLp);
@@ -446,10 +484,18 @@ public class QuickballService extends Service {
         }
     }
 
+    private int pickRecentFallbackIcon(String badge) {
+        if ("Folder".equals(badge)) return R.drawable.ic_folder;
+        if ("Setting".equals(badge)) return R.drawable.ic_setting;
+        if ("Contact".equals(badge) || "Chat".equals(badge)) return R.drawable.ic_contact;
+        if ("File".equals(badge) || "Recent".equals(badge)) return R.drawable.ic_file_generic;
+        return R.drawable.ic_search;
+    }
+
     private void updateRadialHover(float rawX, float rawY) {
         if (radialOverlay == null || radialBubbles.isEmpty()) return;
         int newHover = -1;
-        float bestDist = dp(42);
+        float bestDist = dp(32);
         int[] loc = new int[2];
         for (int i = 0; i < radialBubbles.size(); i++) {
             ImageView b = radialBubbles.get(i);
@@ -471,10 +517,24 @@ public class QuickballService extends Service {
                 bg.setStroke(dp(active ? 2 : 1), active ? 0xFFE5A96D : 0x55E8DDD3);
                 bg.setColor(active ? 0xFF2B221D : 0xEB1E1916);
                 b.animate()
-                        .scaleX(active ? 1.22f : 1.0f)
-                        .scaleY(active ? 1.22f : 1.0f)
-                        .setDuration(110)
+                        .scaleX(active ? 1.2f : 1.0f)
+                        .scaleY(active ? 1.2f : 1.0f)
+                        .setDuration(100)
                         .start();
+            }
+            if (hoverLabelView != null) {
+                if (hoveredIdx >= 0 && hoveredIdx < radialBadges.size()) {
+                    String badge = radialBadges.get(hoveredIdx);
+                    boolean isSearchedItem = !"App".equals(badge) && !"Suggested".equals(badge);
+                    if (isSearchedItem) {
+                        hoverLabelView.setText(radialTitles.get(hoveredIdx));
+                        hoverLabelView.setVisibility(View.VISIBLE);
+                    } else {
+                        hoverLabelView.setVisibility(View.GONE);
+                    }
+                } else {
+                    hoverLabelView.setVisibility(View.GONE);
+                }
             }
             if (hoveredIdx >= 0 && radialOverlay != null) {
                 radialOverlay.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
@@ -520,10 +580,12 @@ public class QuickballService extends Service {
         }
         radialBubbles.clear();
         radialBgs.clear();
-        radialTargetOffsets.clear();
+        radialTitles.clear();
+        radialBadges.clear();
+        hoverLabelView = null;
     }
 
-    private List<String[]> loadTop3Recents() {
+    private List<String[]> loadTop5Recents() {
         List<String[]> out = new ArrayList<>();
         String raw = prefs.getString(KEY_RECENT_ITEMS, "");
         if (raw == null || raw.isEmpty()) return out;
@@ -531,8 +593,8 @@ public class QuickballService extends Service {
             if (line.isEmpty()) continue;
             String[] parts = line.split("\t", -1);
             if (parts.length >= 7 && !parts[6].isEmpty()) {
-                out.add(new String[]{parts[0], parts[3], parts[6]});
-                if (out.size() >= 3) break;
+                out.add(new String[]{parts[0], parts[2], parts[3], parts[6]});
+                if (out.size() >= 5) break;
             }
         }
         return out;
