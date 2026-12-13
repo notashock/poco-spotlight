@@ -1433,33 +1433,38 @@ public class SpotlightActivity extends Activity {
 
         boolean openCmd = isOpenCommand(currentQuery);
         boolean slashCmd = isSlashCommand(currentQuery);
+        boolean isLongSearch = query.length() >= 14 || query.trim().contains(" ");
         if (!openCmd && !slashCmd && query.length() >= 2) {
             List<AppEntry> searchable = sSearchableApps;
             if (searchable != null && !searchable.isEmpty()) {
                 List<SearchItem> inAppScored = new ArrayList<>();
                 String qLower = query.toLowerCase(Locale.ROOT);
+                String[] qTokens = qLower.split("\\s+");
                 Map<String, Integer> hits = sLearnedHits;
                 String idleInAppRaw = (sIdleInAppRecs != null) ? sIdleInAppRecs : "";
                 for (AppEntry app : searchable) {
                     int prio = searchablePriority(app.packageName);
                     if (prio > 3) continue;
+                    boolean appMentioned = mentionsApp(qTokens, app.titleLower);
+                    String effectiveQuery = appMentioned ? stripAppMention(query, app.titleLower) : query;
                     SearchItem inApp = new SearchItem();
-                    inApp.title = "Search in " + app.title + " for \"" + query + "\"";
-                    inApp.subtitle = "Search inside " + app.title;
+                    inApp.title = "Search in " + app.title + " for \"" + effectiveQuery + "\"";
+                    inApp.subtitle = appMentioned ? "Matched app • Search inside " + app.title : "Search inside " + app.title;
                     inApp.badge = "In-App";
                     inApp.appPackage = app.packageName;
-                    inApp.intent = buildInAppSearchIntent(app, query);
+                    inApp.intent = buildInAppSearchIntent(app, effectiveQuery);
                     int appInAppHits = (hits != null && hits.containsKey("inapp:" + app.packageName))
                             ? hits.get("inapp:" + app.packageName) : 0;
                     int idleBoost = idleInAppRaw.contains(app.packageName) ? 12 : 0;
                     int learned = getLearnedBoost(qLower, app.titleLower, "In-App")
                             + Math.min(80, appInAppHits * 6) + idleBoost;
-                    inApp.score = computeRankScore(prio * 4, 700, learned);
+                    inApp.score = appMentioned
+                            ? computeRankScore(prio * 2, 180, learned)
+                            : computeRankScore(prio * 4, 800, learned);
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
                 int limit = Math.min(6, inAppScored.size());
-                // Add most-used first so after Collections.reverse() it sits at the bottom right above the search bar
                 for (int i = 0; i < limit; i++) {
                     displayedResults.add(inAppScored.get(i));
                 }
@@ -1484,11 +1489,12 @@ public class SpotlightActivity extends Activity {
                 web.badge = "Web";
                 web.icon = getDrawable(R.drawable.ic_web);
                 web.intent = buildGoogleIntent(query);
-                web.score = 999;
+                web.score = isLongSearch ? 650 : 999;
                 displayedResults.add(web);
             }
 
-            // Reverse so highest-priority match sits at the bottom right above the search bar
+            Collections.sort(displayedResults, Comparator.comparingInt(a -> a.score));
+            // Reverse so lowest-score (highest-priority) match sits at the bottom right above the search bar
             Collections.reverse(displayedResults);
 
             googleFallbackCard.setVisibility(View.GONE);
@@ -1883,7 +1889,14 @@ public class SpotlightActivity extends Activity {
         SearchItem topLaunchable = null;
         for (int i = displayedResults.size() - 1; i >= 0; i--) {
             SearchItem item = displayedResults.get(i);
-            if ("Web".equals(item.badge) || "...".equals(item.badge)) continue;
+            if ("...".equals(item.badge)) continue;
+            if ("Web".equals(item.badge)) {
+                if (topLaunchable == null) {
+                    openGoogleSearch(currentQuery);
+                    return;
+                }
+                break;
+            }
             if (item.actionId != 0) {
                 executeDeviceAction(item.actionId);
                 return;
@@ -2534,6 +2547,34 @@ public class SpotlightActivity extends Activity {
             }
         }
         return "*/*";
+    }
+
+    private static boolean mentionsApp(String[] qTokens, String appTitleLower) {
+        if (qTokens == null || appTitleLower == null || appTitleLower.isEmpty()) return false;
+        String[] appWords = appTitleLower.split("\\s+");
+        for (String qt : qTokens) {
+            if (qt.length() < 3) continue;
+            for (String aw : appWords) {
+                if (aw.length() >= 3 && (aw.equals(qt) || aw.startsWith(qt) && qt.length() >= 4)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String stripAppMention(String rawQuery, String appTitleLower) {
+        String trimmed = rawQuery.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        int inIdx = Math.max(lower.lastIndexOf(" in "), lower.lastIndexOf(" on "));
+        if (inIdx > 0) {
+            String tail = lower.substring(inIdx + 4).trim();
+            if (appTitleLower.contains(tail) || tail.contains(appTitleLower)) {
+                String head = trimmed.substring(0, inIdx).trim();
+                if (!head.isEmpty()) return head;
+            }
+        }
+        return trimmed;
     }
 
     private static boolean isSlashCommand(String raw) {
