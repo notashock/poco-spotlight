@@ -41,7 +41,10 @@ import android.text.TextWatcher;
 import android.util.LruCache;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.animation.AccelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -546,6 +549,128 @@ public class SpotlightActivity extends Activity {
                     SpotlightActivity.super.finish();
                     overridePendingTransition(0, 0);
                 })
+                .start();
+    }
+
+    // ---- Swipe down anywhere on the search page to close it ----
+    private static final float WINDOW_DIM = 0.72f; // keep in sync with backgroundDimAmount in styles.xml
+    private float swipeStartX, swipeStartY;
+    private boolean swipeCandidate, swipeDragging;
+    private VelocityTracker swipeVelocity;
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (handleSwipeToClose(ev)) return true;
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private boolean handleSwipeToClose(MotionEvent ev) {
+        if (spotlightPanel == null || isClosing || waitingForPortrait) return false;
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                swipeStartX = ev.getRawX();
+                swipeStartY = ev.getRawY();
+                swipeDragging = false;
+                // A list that can still scroll up keeps the gesture for scrolling.
+                swipeCandidate = !isTouchOnScrollableList(ev);
+                if (swipeVelocity != null) swipeVelocity.recycle();
+                swipeVelocity = VelocityTracker.obtain();
+                swipeVelocity.addMovement(ev);
+                return false;
+            case MotionEvent.ACTION_MOVE: {
+                if (swipeVelocity != null) swipeVelocity.addMovement(ev);
+                float dy = ev.getRawY() - swipeStartY;
+                float dx = ev.getRawX() - swipeStartX;
+                if (!swipeDragging) {
+                    int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+                    if (!swipeCandidate || dy <= slop || dy < Math.abs(dx) * 1.5f) return false;
+                    swipeDragging = true;
+                    swipeStartY = ev.getRawY() - slop; // no jump when the drag kicks in
+                    MotionEvent cancel = MotionEvent.obtain(ev);
+                    cancel.setAction(MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(cancel); // children stop tracking (no row click, no list scroll)
+                    cancel.recycle();
+                    spotlightPanel.animate().cancel();
+                    dy = ev.getRawY() - swipeStartY;
+                }
+                applySwipeProgress(Math.max(0f, dy));
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (!swipeDragging) return false;
+                swipeDragging = false;
+                float dy = Math.max(0f, ev.getRawY() - swipeStartY);
+                float vy = 0f;
+                if (swipeVelocity != null) {
+                    swipeVelocity.addMovement(ev);
+                    swipeVelocity.computeCurrentVelocity(1000);
+                    vy = swipeVelocity.getYVelocity();
+                    swipeVelocity.recycle();
+                    swipeVelocity = null;
+                }
+                float density = getResources().getDisplayMetrics().density;
+                boolean fling = vy > 900f * density;
+                if (ev.getActionMasked() == MotionEvent.ACTION_UP
+                        && (dy > spotlightPanel.getHeight() * 0.25f || (fling && dy > 24f * density))) {
+                    closeBySwipe(vy);
+                } else {
+                    spotlightPanel.animate()
+                            .translationY(0f).alpha(1f)
+                            .setDuration(180)
+                            .setInterpolator(new DecelerateInterpolator(2f))
+                            .setUpdateListener(a -> setWindowDim(WINDOW_DIM * spotlightPanel.getAlpha()))
+                            .withEndAction(() -> {
+                                setWindowDim(WINDOW_DIM);
+                                // The panel's animator is shared: drop the listener so later animations don't touch the dim.
+                                spotlightPanel.animate().setUpdateListener(null);
+                            })
+                            .start();
+                }
+                return true;
+            }
+        }
+        return swipeDragging;
+    }
+
+    private boolean isTouchOnScrollableList(MotionEvent ev) {
+        if (resultsList == null || resultsList.getVisibility() != View.VISIBLE) return false;
+        Rect r = new Rect();
+        if (!resultsList.getGlobalVisibleRect(r)) return false;
+        return r.contains((int) ev.getRawX(), (int) ev.getRawY()) && resultsList.canScrollList(-1);
+    }
+
+    private void applySwipeProgress(float dy) {
+        float h = Math.max(1, spotlightPanel.getHeight());
+        float fraction = Math.min(1f, dy / h);
+        spotlightPanel.setTranslationY(dy);
+        spotlightPanel.setAlpha(1f - fraction * 0.6f);
+        setWindowDim(WINDOW_DIM * (1f - fraction));
+    }
+
+    private void setWindowDim(float amount) {
+        getWindow().setDimAmount(Math.max(0f, Math.min(1f, amount)));
+    }
+
+    private void closeBySwipe(float velocityY) {
+        isClosing = true;
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchInput != null) {
+            imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+        }
+        float target = spotlightPanel.getHeight() + spotlightPanel.getTranslationY();
+        float remaining = Math.max(0f, target - spotlightPanel.getTranslationY());
+        // Faster flicks finish faster; clamp so it always feels smooth.
+        long duration = velocityY > 0 ? (long) Math.max(110, Math.min(240, remaining / velocityY * 1000f)) : 200;
+        final float startAlpha = spotlightPanel.getAlpha();
+        final float startDim = WINDOW_DIM * (1f - Math.min(1f, spotlightPanel.getTranslationY() / Math.max(1, spotlightPanel.getHeight())));
+        spotlightPanel.animate().cancel();
+        spotlightPanel.animate()
+                .translationY(target).alpha(0f)
+                .setDuration(duration)
+                .setInterpolator(new DecelerateInterpolator(1.5f))
+                .setUpdateListener(a -> setWindowDim(startDim * (startAlpha <= 0 ? 0 : spotlightPanel.getAlpha() / startAlpha)))
+                .withEndAction(this::finish) // isClosing is set, so finish() ends immediately without its own animation
                 .start();
     }
 
