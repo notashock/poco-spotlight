@@ -136,11 +136,11 @@ public class QuickballService extends Service {
         arcW = dp(24);
         arcH = dp(50);
         ballSize = dp(42);
-        edgeMargin = dp(4);
-        containerW = dp(50);
-        containerH = dp(52);
-        bubbleSize = dp(38);
-        arcRadius = dp(54);
+        edgeMargin = dp(16);
+        containerW = dp(64);
+        containerH = dp(56);
+        bubbleSize = dp(40);
+        arcRadius = dp(68);
 
         isOnRight = prefs.getBoolean(KEY_QB_RIGHT, true);
         int savedY = prefs.getInt(KEY_QB_Y, dm.heightPixels / 3);
@@ -504,21 +504,26 @@ public class QuickballService extends Service {
 
     private void setBallOpenState(boolean radialOpen) {
         if (ballView == null) return;
+        ballView.animate().cancel();
         if (radialOpen) {
             ballView.setImageResource(R.drawable.ic_qb_close);
+            ballView.setRotation(-90f);
             ballView.animate()
-                    .scaleX(0.78f)
-                    .scaleY(0.78f)
-                    .setDuration(160)
+                    .rotation(0f)
+                    .scaleX(0.82f)
+                    .scaleY(0.82f)
+                    .setDuration(180)
                     .setInterpolator(new DecelerateInterpolator())
                     .start();
         } else {
             ballView.setImageResource(R.drawable.ic_qb_circle);
+            ballView.setRotation(-90f);
             ballView.animate()
+                    .rotation(0f)
                     .scaleX(1.0f)
                     .scaleY(1.0f)
-                    .setDuration(190)
-                    .setInterpolator(new OvershootInterpolator(1.2f))
+                    .setDuration(200)
+                    .setInterpolator(new OvershootInterpolator(1.15f))
                     .start();
         }
     }
