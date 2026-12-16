@@ -21,7 +21,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     private static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_PAYZAPP_GUARD = "payzapp_pixelboard_guard";
     private static final String KEY_SAVED_DEFAULT_IME = "saved_default_ime";
-    private static final String KEY_SAVED_ENABLED_IMES = "saved_enabled_imes";
     private static final String KEY_GUARD_SWAPPED = "guard_swapped_active";
 
     private static final String PAYZAPP_PKG = "com.hdfcbank.payzapp";
@@ -122,6 +121,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         super.onServiceConnected();
         sInstance = this;
         sGuardEnabled = isPayZappGuardEnabled(this);
+        android.util.Log.i("SpotlightGuard", "connected guard=" + sGuardEnabled + " perm=" + hasWriteSecureSettings(this));
         sTrackRecents = QuickballService.isEnabled(this);
         restorePixelboardIfNeeded();
         if (QuickballService.isEnabled(this)) {
@@ -139,7 +139,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if ((!sGuardEnabled && !sTrackRecents) || event == null) return;
+        if (event == null) return; // always on: time-of-day tracking needs every app switch
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkgCs = event.getPackageName();
         if (pkgCs == null) return;
@@ -159,21 +159,30 @@ public class SpotlightAccessibilityService extends AccessibilityService {
 
         if (sGuardEnabled) {
             if (PAYZAPP_PKG.equals(pkg)) {
+                guardHandler.removeCallbacks(restoreAfterPayZapp); // back in PayZapp: cancel a pending restore
                 // Any PayZapp window counts: its screens may not report an Activity class.
                 if (!isPayZappActive) {
                     isPayZappActive = true;
                     disablePixelboardTemporarily();
                 }
-            } else if (isPayZappActive && isAppSwitch) {
-                // Only a real switch to another app restores; a popup over PayZapp must not.
-                isPayZappActive = false;
-                restorePixelboardIfNeeded();
+            } else if (isPayZappActive && isAppSwitch && !isPaymentHelper(pkg)) {
+                // Only a real switch to another app restores; a popup over PayZapp must not. Waits a moment
+                // so a screen that hands straight back to PayZapp doesn't flip the keyboard mid-payment.
+                android.util.Log.i("SpotlightGuard", "leave via " + pkg + "/" + event.getClassName());
+                guardHandler.removeCallbacks(restoreAfterPayZapp);
+                guardHandler.postDelayed(restoreAfterPayZapp, 1500);
             }
         }
         if (!isAppSwitch) return;
 
         if (!"com.mi.android.globallauncher".equals(pkg)) {
             sCurrentForegroundPkg = pkg;
+            if (!pkg.equals(lastTimeOfDayPkg)) {
+                lastTimeOfDayPkg = pkg;
+                recordTimeOfDay(pkg);
+            }
+        } else {
+            lastTimeOfDayPkg = null; // home in between: reopening the same app counts again
         }
         if (sTrackRecents && !"com.mi.android.globallauncher".equals(pkg) && !pkg.equals(lastTrackedPkg)) {
             lastTrackedPkg = pkg;
@@ -181,41 +190,48 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         }
     }
 
+    // Only the default keyboard is swapped: since targetSdk 34, ENABLED_INPUT_METHODS can't be read,
+    // and the default alone decides which keyboard PayZapp gets.
+    private final android.os.Handler guardHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable restoreAfterPayZapp = () -> {
+        isPayZappActive = false;
+        restorePixelboardIfNeeded();
+    };
+
+    // Screens PayZapp opens on top of itself (app lock, biometrics, permissions, Google sign-in).
+    private static boolean isPaymentHelper(String pkg) {
+        return pkg.equals("com.miui.securitycenter") || pkg.equals("com.google.android.gms")
+                || pkg.contains("permissioncontroller") || pkg.contains("packageinstaller")
+                || pkg.equals("com.android.settings") || pkg.startsWith("com.hdfcbank");
+    }
+
     private void disablePixelboardTemporarily() {
         if (!hasWriteSecureSettings(this)) return;
         try {
             ContentResolver cr = getContentResolver();
             String currentDefault = Settings.Secure.getString(cr, Settings.Secure.DEFAULT_INPUT_METHOD);
-            String currentEnabled = Settings.Secure.getString(cr, Settings.Secure.ENABLED_INPUT_METHODS);
-            if (currentEnabled == null) currentEnabled = "";
+            if (currentDefault == null || !currentDefault.startsWith(PIXELBOARD_PKG_PREFIX)) return;
 
-            boolean hasPixelboardDefault = currentDefault != null && currentDefault.startsWith(PIXELBOARD_PKG_PREFIX);
-            boolean hasPixelboardEnabled = currentEnabled.contains(PIXELBOARD_PKG_PREFIX);
-            if (!hasPixelboardDefault && !hasPixelboardEnabled) return;
-
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-                    .putString(KEY_SAVED_DEFAULT_IME, currentDefault != null ? currentDefault : "")
-                    .putString(KEY_SAVED_ENABLED_IMES, currentEnabled)
-                    .putBoolean(KEY_GUARD_SWAPPED, true)
-                    .apply();
-
-            StringBuilder filtered = new StringBuilder();
             String fallbackIme = null;
-            for (String entry : currentEnabled.split(":")) {
-                if (entry.isEmpty() || entry.startsWith(PIXELBOARD_PKG_PREFIX)) continue;
-                if (filtered.length() > 0) filtered.append(':');
-                filtered.append(entry);
-                if (fallbackIme == null && entry.contains("inputmethod.latin")) {
-                    int semi = entry.indexOf(';');
-                    fallbackIme = (semi > 0) ? entry.substring(0, semi) : entry;
+            android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if (imm != null) {
+                for (android.view.inputmethod.InputMethodInfo info : imm.getEnabledInputMethodList()) {
+                    String id = info.getId();
+                    if (id.startsWith(PIXELBOARD_PKG_PREFIX)) continue;
+                    if (id.contains("inputmethod.latin")) { fallbackIme = id; break; } // Gboard first
+                    if (fallbackIme == null && !id.contains("Voice") && !id.contains("autofill")) fallbackIme = id;
                 }
             }
             if (fallbackIme == null) fallbackIme = FALLBACK_GBOARD_IME;
-            if (filtered.length() == 0) filtered.append(fallbackIme);
 
+            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+                    .putString(KEY_SAVED_DEFAULT_IME, currentDefault)
+                    .putBoolean(KEY_GUARD_SWAPPED, true)
+                    .apply();
+            android.util.Log.i("SpotlightGuard", "swap " + currentDefault + " -> " + fallbackIme);
             Settings.Secure.putString(cr, Settings.Secure.DEFAULT_INPUT_METHOD, fallbackIme);
-            Settings.Secure.putString(cr, Settings.Secure.ENABLED_INPUT_METHODS, filtered.toString());
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            android.util.Log.w("SpotlightGuard", "swap failed", e);
         }
     }
 
@@ -224,18 +240,15 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         if (!prefs.getBoolean(KEY_GUARD_SWAPPED, false)) return;
         isPayZappActive = false;
         if (!hasWriteSecureSettings(this)) return;
+        android.util.Log.i("SpotlightGuard", "restore");
         try {
-            ContentResolver cr = getContentResolver();
-            String savedEnabled = prefs.getString(KEY_SAVED_ENABLED_IMES, "");
             String savedDefault = prefs.getString(KEY_SAVED_DEFAULT_IME, "");
-            if (!savedEnabled.isEmpty()) {
-                Settings.Secure.putString(cr, Settings.Secure.ENABLED_INPUT_METHODS, savedEnabled);
-            }
             if (!savedDefault.isEmpty()) {
-                Settings.Secure.putString(cr, Settings.Secure.DEFAULT_INPUT_METHOD, savedDefault);
+                Settings.Secure.putString(getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD, savedDefault);
             }
             prefs.edit().putBoolean(KEY_GUARD_SWAPPED, false).apply();
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            android.util.Log.w("SpotlightGuard", "restore failed", e);
         }
     }
 
@@ -255,6 +268,20 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             activityWindowCache.put(key, isActivity);
         }
         return isActivity;
+    }
+
+    private String lastTimeOfDayPkg = null;
+    private java.util.Map<String, Integer> timeOfDayUsage = null;
+
+    private void recordTimeOfDay(String pkg) {
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (timeOfDayUsage == null) {
+            timeOfDayUsage = TimeOfDayUsage.parse(prefs.getString(TimeOfDayUsage.PREF_KEY, ""));
+        }
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        TimeOfDayUsage.record(timeOfDayUsage, hour, pkg);
+        prefs.edit().putString(TimeOfDayUsage.PREF_KEY, TimeOfDayUsage.serialize(timeOfDayUsage)).apply();
+        TimeAppsWidgetProvider.refresh(this);
     }
 
     private void recordForegroundAppSwitch(String pkg) {

@@ -82,12 +82,16 @@ public class SpotlightActivity extends Activity {
     private static final int REQ_AUDIO = 103;
     private static final int MAX_RESULTS = 12;
     public static final String EXTRA_START_MIC = "com.ab.pocospotlight.EXTRA_START_MIC";
+    public static final String EXTRA_ORIGIN_X = "com.ab.pocospotlight.EXTRA_ORIGIN_X";
+    public static final String EXTRA_ORIGIN_Y = "com.ab.pocospotlight.EXTRA_ORIGIN_Y";
     public static final String EXTRA_UNLOCK_URI = "com.ab.pocospotlight.EXTRA_UNLOCK_URI";
     private static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_RECENT_FOLDERS = "recent_folders";
     private static final String KEY_RECENT_ITEMS = "recent_items";
     private static final String KEY_LEARNED_HITS = "learned_hits";
     private static final String KEY_LEARNED_ASSOC = "learned_assoc";
+    private static final String KEY_INAPP_TERMS = "learned_inapp_terms"; // "word=>package" -> picks
+    private static volatile Map<String, Integer> sInAppTerms = null;
     private static final String KEY_PREFERRED_CHAT = "preferred_chat_number";
     private static final int MAX_RECENT_FOLDERS = 10;
     private static final int MAX_RECENT_ITEMS = 15;
@@ -232,6 +236,8 @@ public class SpotlightActivity extends Activity {
         String filePath;   // Local path for delete
         Uri mediaUri;      // MediaStore URI for delete
         Uri contactUri;    // Contact URI for edit
+        String contactPhone; // Contact rows: this row's number (call button)
+        long waDataId;       // Contact rows: WhatsApp profile row for this exact number, 0 if not on WhatsApp
         boolean isDirectory;
         boolean canUninstall;
         int actionId;      // Non-zero for built-in device functions
@@ -285,6 +291,7 @@ public class SpotlightActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyLaunchKeyboardMode(getIntent(), false);
         ensurePortraitMode();
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
@@ -309,6 +316,8 @@ public class SpotlightActivity extends Activity {
         mediaVolumePct = findViewById(R.id.media_volume_pct);
 
         setupMediaControlsBar();
+        setupWindowDim();
+        setupKeyboardGlide();
 
         adapter = new ResultAdapter();
         resultsList.setAdapter(adapter);
@@ -427,7 +436,7 @@ public class SpotlightActivity extends Activity {
     }
 
     private void revealSearchUi(Intent intent) {
-        playFastPopIn();
+        playFastPopIn(intent);
         onQueryChanged("");
         focusKeyboard();
         if (intent != null && intent.getBooleanExtra(EXTRA_START_MIC, false)) {
@@ -449,6 +458,7 @@ public class SpotlightActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        listenForVolume(true);
         ensurePortraitMode();
         updatePermissionBanners();
         // Accessibility service also writes recent_items; reload so its entries show and aren't overwritten.
@@ -468,6 +478,8 @@ public class SpotlightActivity extends Activity {
         super.onPause();
         mainHandler.removeCallbacks(portraitFallbackRunnable);
         QuickballService.releasePortraitLock();
+        releaseMediaSession();
+        listenForVolume(false);
     }
 
     @Override
@@ -507,6 +519,7 @@ public class SpotlightActivity extends Activity {
         if (handleUnlockUriIntent(intent)) {
             return;
         }
+        applyLaunchKeyboardMode(intent, true);
         if (searchInput != null) {
             if (searchInput.length() > 0) { // setText always re-runs the watcher; revealSearchUi renders anyway
                 isUpdatingFromVoice = true;
@@ -537,6 +550,7 @@ public class SpotlightActivity extends Activity {
             imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
         }
         float offsetY = 20f * getResources().getDisplayMetrics().density;
+        animateDimTo(0, 90);
         spotlightPanel.animate().cancel();
         spotlightPanel.animate()
                 .alpha(0f)
@@ -545,6 +559,7 @@ public class SpotlightActivity extends Activity {
                 .translationY(offsetY)
                 .setDuration(90)
                 .setInterpolator(new AccelerateInterpolator(1.8f))
+                .withLayer()
                 .withEndAction(() -> {
                     SpotlightActivity.super.finish();
                     overridePendingTransition(0, 0);
@@ -552,14 +567,79 @@ public class SpotlightActivity extends Activity {
                 .start();
     }
 
+    // ---- Panel glides with the keyboard instead of jumping (Android 11+) ----
+    private boolean imeAnimating = false;
+
+    private void setupKeyboardGlide() {
+        if (Build.VERSION.SDK_INT < 30 || spotlightBackdrop == null) return; // older: plain adjustResize jump
+        final View root = spotlightBackdrop;
+        final int baseTop = root.getPaddingTop();
+        final int baseBottom = root.getPaddingBottom();
+        // We lay out against insets ourselves, so the system no longer resizes the window in one step.
+        getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+            // Always the end state; while the keyboard animates, translation covers the difference.
+            v.setPadding(v.getPaddingLeft(), baseTop + bars.top, v.getPaddingRight(),
+                    baseBottom + Math.max(ime.bottom, bars.bottom));
+            return insets;
+        });
+        root.setWindowInsetsAnimationCallback(new android.view.WindowInsetsAnimation.Callback(
+                android.view.WindowInsetsAnimation.Callback.DISPATCH_MODE_STOP) {
+            private int startPad;
+            private float offset;
+
+            @Override
+            public void onPrepare(android.view.WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & android.view.WindowInsets.Type.ime()) == 0) return;
+                imeAnimating = true;
+                startPad = root.getPaddingBottom();
+            }
+
+            @Override
+            public android.view.WindowInsetsAnimation.Bounds onStart(
+                    android.view.WindowInsetsAnimation animation, android.view.WindowInsetsAnimation.Bounds bounds) {
+                if (imeAnimating) {
+                    // Padding is already at the end state: start drawn where we were, then glide.
+                    offset = root.getPaddingBottom() - startPad;
+                    root.setTranslationY(offset);
+                }
+                return bounds;
+            }
+
+            @Override
+            public android.view.WindowInsets onProgress(android.view.WindowInsets insets,
+                                                        java.util.List<android.view.WindowInsetsAnimation> running) {
+                if (!imeAnimating) return insets;
+                for (android.view.WindowInsetsAnimation a : running) {
+                    if ((a.getTypeMask() & android.view.WindowInsets.Type.ime()) != 0) {
+                        root.setTranslationY(offset * (1f - a.getInterpolatedFraction()));
+                        break;
+                    }
+                }
+                return insets;
+            }
+
+            @Override
+            public void onEnd(android.view.WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & android.view.WindowInsets.Type.ime()) == 0) return;
+                imeAnimating = false;
+                root.setTranslationY(0f);
+            }
+        });
+    }
+
     // ---- Swipe down anywhere on the search page to close it ----
-    private static final float WINDOW_DIM = 0.72f; // keep in sync with backgroundDimAmount in styles.xml
+    private static final float WINDOW_DIM = 0.72f; // background dim strength (drawn by dimDrawable)
     private float swipeStartX, swipeStartY;
     private boolean swipeCandidate, swipeDragging;
     private VelocityTracker swipeVelocity;
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (handleIconDoubleTap(ev)) return true;
         if (handleSwipeToClose(ev)) return true;
         return super.dispatchTouchEvent(ev);
     }
@@ -591,6 +671,7 @@ public class SpotlightActivity extends Activity {
                     super.dispatchTouchEvent(cancel); // children stop tracking (no row click, no list scroll)
                     cancel.recycle();
                     spotlightPanel.animate().cancel();
+                    spotlightPanel.setLayerType(View.LAYER_TYPE_HARDWARE, null); // cheap alpha while dragging
                     dy = ev.getRawY() - swipeStartY;
                 }
                 applySwipeProgress(Math.max(0f, dy));
@@ -622,6 +703,7 @@ public class SpotlightActivity extends Activity {
                             .setUpdateListener(a -> setWindowDim(WINDOW_DIM * spotlightPanel.getAlpha()))
                             .withEndAction(() -> {
                                 setWindowDim(WINDOW_DIM);
+                                spotlightPanel.setLayerType(View.LAYER_TYPE_NONE, null);
                                 // The panel's animator is shared: drop the listener so later animations don't touch the dim.
                                 spotlightPanel.animate().setUpdateListener(null);
                             })
@@ -649,7 +731,8 @@ public class SpotlightActivity extends Activity {
     }
 
     private void setWindowDim(float amount) {
-        getWindow().setDimAmount(Math.max(0f, Math.min(1f, amount)));
+        if (dimAnimator != null) dimAnimator.cancel();
+        if (dimDrawable != null) dimDrawable.setAlpha(Math.round(Math.max(0f, Math.min(1f, amount)) * 255));
     }
 
     private void closeBySwipe(float velocityY) {
@@ -674,24 +757,64 @@ public class SpotlightActivity extends Activity {
                 .start();
     }
 
-    private void playFastPopIn() {
+    private static final int DIM_ALPHA = Math.round(WINDOW_DIM * 255);
+    private android.graphics.drawable.ColorDrawable dimDrawable;
+    private android.animation.ObjectAnimator dimAnimator;
+
+    // Dim lives on the window background: changing its alpha is a plain redraw,
+    // unlike Window.setDimAmount which is a window-manager call per frame.
+    private void setupWindowDim() {
+        dimDrawable = new android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK);
+        dimDrawable.setAlpha(0);
+        getWindow().setBackgroundDrawable(dimDrawable);
+    }
+
+    private void animateDimTo(int alpha, long duration) {
+        if (dimDrawable == null) return;
+        if (dimAnimator != null) dimAnimator.cancel();
+        dimAnimator = android.animation.ObjectAnimator.ofInt(dimDrawable, "alpha", dimDrawable.getAlpha(), alpha);
+        dimAnimator.setDuration(duration);
+        dimAnimator.start();
+    }
+
+    private void playFastPopIn(Intent intent) {
         if (spotlightBackdrop == null || spotlightPanel == null) return;
-        float offsetY = 20f * getResources().getDisplayMetrics().density;
+        final float originX = intent != null ? intent.getFloatExtra(EXTRA_ORIGIN_X, Float.NaN) : Float.NaN;
+        final float originY = intent != null ? intent.getFloatExtra(EXTRA_ORIGIN_Y, Float.NaN) : Float.NaN;
+        final boolean fromQuickball = !Float.isNaN(originX) && !Float.isNaN(originY);
+        final float offsetY = 20f * getResources().getDisplayMetrics().density;
+        final long duration = fromQuickball ? 220 : 120;
+        spotlightPanel.animate().cancel();
+        spotlightPanel.setAlpha(0f); // hidden until the first post, so no frame of the old state shows
+        animateDimTo(DIM_ALPHA, duration);
         spotlightPanel.post(() -> {
-            spotlightPanel.setPivotX(spotlightPanel.getWidth() * 0.5f);
-            spotlightPanel.setPivotY(spotlightPanel.getHeight());
+            int w = spotlightPanel.getWidth();
+            int h = spotlightPanel.getHeight();
+            if (fromQuickball) {
+                // Grow out of the Quickball: pivot at its on-screen position, clamped into the panel.
+                int[] loc = new int[2];
+                spotlightPanel.getLocationOnScreen(loc);
+                spotlightPanel.setPivotX(Math.max(0f, Math.min(w, originX - loc[0])));
+                spotlightPanel.setPivotY(Math.max(0f, Math.min(h, originY - loc[1])));
+                spotlightPanel.setScaleX(0.6f);
+                spotlightPanel.setScaleY(0.6f);
+                spotlightPanel.setTranslationY(0f);
+            } else {
+                spotlightPanel.setPivotX(w * 0.5f);
+                spotlightPanel.setPivotY(h);
+                spotlightPanel.setScaleX(0.94f);
+                spotlightPanel.setScaleY(0.92f);
+                spotlightPanel.setTranslationY(offsetY);
+            }
             spotlightPanel.setAlpha(0f);
-            spotlightPanel.setScaleX(0.94f);
-            spotlightPanel.setScaleY(0.92f);
-            spotlightPanel.setTranslationY(offsetY);
-            spotlightPanel.animate().cancel();
             spotlightPanel.animate()
                     .alpha(1f)
                     .scaleX(1f)
                     .scaleY(1f)
                     .translationY(0f)
-                    .setDuration(120)
+                    .setDuration(duration)
                     .setInterpolator(new DecelerateInterpolator(2.0f))
+                    .withLayer() // GPU layer for the fade: rows aren't redrawn every frame
                     .start();
         });
     }
@@ -842,7 +965,68 @@ public class SpotlightActivity extends Activity {
         }
     }
 
+    // ---- Home-screen icon: one tap opens without the keyboard, a double tap opens with it ----
+    private static final long ICON_DOUBLE_TAP_MS = 400;
+    private boolean keyboardDeferred;
+    private long iconLaunchAt;
+    private boolean consumingIconTap;
+
+    private static boolean isIconLaunch(Intent i) {
+        return i != null && Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_LAUNCHER);
+    }
+
+    private void applyLaunchKeyboardMode(Intent intent, boolean fromNewIntent) {
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean icon = isIconLaunch(intent);
+        // A second icon tap that reached the launcher before our window was up arrives as a new intent.
+        if (icon && fromNewIntent && keyboardDeferred && now - iconLaunchAt < ICON_DOUBLE_TAP_MS * 2) {
+            showKeyboardNow();
+            return;
+        }
+        keyboardDeferred = icon;
+        iconLaunchAt = icon ? now : 0;
+        getWindow().setSoftInputMode((icon ? android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+                : android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+
+    private void showKeyboardNow() {
+        keyboardDeferred = false;
+        iconLaunchAt = 0;
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        focusKeyboard();
+    }
+
+    /** The second tap of an icon double tap lands on our window: show the keyboard and swallow the tap. */
+    private boolean handleIconDoubleTap(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            consumingIconTap = false;
+            if (keyboardDeferred && iconLaunchAt > 0
+                    && android.os.SystemClock.uptimeMillis() - iconLaunchAt < ICON_DOUBLE_TAP_MS) {
+                consumingIconTap = true;
+                showKeyboardNow();
+                return true;
+            }
+            iconLaunchAt = 0;
+            if (keyboardDeferred && searchBarPill != null) {
+                android.graphics.Rect r = new android.graphics.Rect();
+                if (searchBarPill.getGlobalVisibleRect(r) && r.contains((int) ev.getRawX(), (int) ev.getRawY())) {
+                    showKeyboardNow(); // tapping the search bar always brings the keyboard
+                }
+            }
+            return false;
+        }
+        if (consumingIconTap) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) consumingIconTap = false;
+            return true;
+        }
+        return false;
+    }
+
     private void focusKeyboard() {
+        if (keyboardDeferred) return;
         searchInput.requestFocus();
         searchInput.post(() -> {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -871,6 +1055,14 @@ public class SpotlightActivity extends Activity {
         updatePermissionBanners();
         if (requestCode == REQ_AUDIO && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             startVoiceSearch();
+            return;
+        }
+        if (requestCode == REQ_CALL) {
+            SearchItem item = pendingCall;
+            pendingCall = null;
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            // Denied: open the dialer with the number filled in instead of doing nothing.
+            if (item != null) startCall(item, granted ? Intent.ACTION_CALL : Intent.ACTION_DIAL);
             return;
         }
         onQueryChanged(currentQuery);
@@ -962,27 +1154,26 @@ public class SpotlightActivity extends Activity {
         Set<String> seenPkgs = new HashSet<>();
         List<AppEntry> list = new ArrayList<>();
 
-        // Verified search deep-link URLs (preferred over generic ACTION_SEARCH which many apps ignore)
+        // Search links checked on a real phone to open the app's results for the query. Dropped because
+        // the app ignores the query or can't open the link: Apple Music, Myntra, BigBasket, Zomato,
+        // Instamart, Netflix, Prime Video.
         String[][] urlTargets = new String[][]{
                 {"com.google.android.youtube", "https://www.youtube.com/results?search_query=%s"},
                 {"com.google.android.apps.youtube.music", "https://music.youtube.com/search?q=%s"},
-                {"com.apple.android.music", "https://music.apple.com/in/search?term=%s"},
                 {"com.android.vending", "market://search?q=%s"},
                 {"in.amazon.mShop.android.shopping", "https://www.amazon.in/s?k=%s"},
                 {"com.amazon.mShop.android.shopping", "https://www.amazon.com/s?k=%s"},
                 {"com.flipkart.android", "https://www.flipkart.com/search?q=%s"},
                 {"com.meesho.supply", "https://www.meesho.com/search?q=%s"},
-                {"com.myntra.android", "https://www.myntra.com/%s"},
-                {"com.bigbasket.mobileapp", "https://www.bigbasket.com/ps/?q=%s"},
                 {"com.ril.ajio", "https://www.ajio.com/search/?text=%s"},
                 {"com.fsn.nds", "https://www.nykaa.com/search/result/?q=%s"},
                 {"com.grofers.customerapp", "https://blinkit.com/s/?q=%s"},
                 {"com.zeptoconsumerapp", "https://www.zeptonow.com/search?query=%s"},
                 {"com.jpl.jiomart", "https://www.jiomart.com/search/%s"},
                 {"in.swiggy.android", "https://www.swiggy.com/search?query=%s"},
-                {"in.swiggy.android.instamart", "https://www.swiggy.com/instamart"},
-                {"com.application.zomato", "https://www.zomato.com/search?q=%s"},
-                {"com.tatacliq", "https://www.tatacliq.com/search/?searchCategory=all&text=%s"}
+                {"com.tatacliq", "https://www.tatacliq.com/search/?searchCategory=all&text=%s"},
+                {"com.reddit.frontpage", "https://www.reddit.com/search/?q=%s"},
+                {"com.linkedin.android", "https://www.linkedin.com/search/results/all/?keywords=%s"}
         };
         for (String[] target : urlTargets) {
             String pkg = target[0];
@@ -1012,11 +1203,14 @@ public class SpotlightActivity extends Activity {
                     || "com.android.updater".equals(pkg)
                     || "com.xiaomi.account".equals(pkg)
                     || "com.miui.cloudservice".equals(pkg)) continue;
+            // Settings/help screens also register for SEARCH; aiming at one exact activity avoids a chooser.
+            String cls = info.activityInfo.name;
+            if (cls.contains("Preference") || cls.contains("Settings") || cls.contains("Help")) continue;
             if (!seenPkgs.add(pkg)) continue;
             String label = info.loadLabel(pm).toString();
             if (label.isEmpty()) continue;
             Intent i = new Intent(Intent.ACTION_SEARCH);
-            i.setPackage(pkg);
+            i.setClassName(pkg, cls);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             list.add(new AppEntry(label, pkg, i, false));
         }
@@ -1178,7 +1372,7 @@ public class SpotlightActivity extends Activity {
                         ContactsContract.Data.DATA1
                 },
                 ContactsContract.Data.MIMETYPE + " = ?",
-                new String[]{"vnd.android.cursor.item/vnd.whatsapp.profile"},
+                new String[]{"vnd.android.cursor.item/vnd.com.whatsapp.profile"},
                 null)) {
             if (c != null) {
                 while (c.moveToNext()) {
@@ -1326,6 +1520,8 @@ public class SpotlightActivity extends Activity {
             mainHandler.removeCallbacks(pendingIoTask);
         }
         final int seq = querySeq.incrementAndGet();
+        if (fileQueryCancel != null) fileQueryCancel.cancel(); // stale MediaStore scan: stop it, don't queue behind it
+        fileQueryCancel = null;
 
         inMemoryResults.clear();
         contactResults.clear();
@@ -1516,12 +1712,17 @@ public class SpotlightActivity extends Activity {
         if (hasContactsPerm && memContacts != null) {
             contactResults.addAll(searchContactsInMemory(memContacts, query, qLower, qVariants, 6));
         }
-        isFetchingIo = inMemoryResults.isEmpty() && contactResults.isEmpty();
+        final boolean searchContacts = hasContactsPerm && memContacts == null;
+        // One letter matches half the storage and the in-memory results already cover it.
+        final boolean searchFiles = query.trim().length() >= 2;
+        isFetchingIo = (searchContacts || searchFiles) && inMemoryResults.isEmpty() && contactResults.isEmpty();
         rebuildAndRender(query);
 
         // Stage 2 (Storage Files, plus Contacts from the DB only while the memory list is still loading)
-        final boolean searchContacts = hasContactsPerm && memContacts == null;
-        final AtomicInteger remainingTasks = new AtomicInteger(searchContacts ? 2 : 1);
+        if (!searchContacts && !searchFiles) return;
+        final AtomicInteger remainingTasks = new AtomicInteger((searchContacts ? 1 : 0) + (searchFiles ? 1 : 0));
+        final android.os.CancellationSignal cancel = searchFiles ? new android.os.CancellationSignal() : null;
+        fileQueryCancel = cancel;
 
         pendingIoTask = () -> {
             if (seq != querySeq.get()) return;
@@ -1540,9 +1741,10 @@ public class SpotlightActivity extends Activity {
                     });
                 });
             }
+            if (!searchFiles) return;
             IO_EXECUTOR.execute(() -> {
                 if (seq != querySeq.get()) return;
-                List<SearchItem> files = queryStorageFiles(query, qLower, qVariants, 6);
+                List<SearchItem> files = queryStorageFiles(query, qLower, qVariants, 6, cancel);
                 mainHandler.post(() -> {
                     if (seq != querySeq.get()) return;
                     fileResults.clear();
@@ -1554,7 +1756,7 @@ public class SpotlightActivity extends Activity {
                 });
             });
         };
-        mainHandler.postDelayed(pendingIoTask, 110);
+        mainHandler.postDelayed(pendingIoTask, 60);
     }
 
     private void showEmptySuggestions() {
@@ -1563,19 +1765,50 @@ public class SpotlightActivity extends Activity {
         Set<String> seenAppPkgs = new HashSet<>();
         Map<String, Integer> hits = sLearnedHits;
 
+        final int maxSuggestions = 6;
+        int appCount = 0;
         List<AppEntry> apps = sAppIndex;
-        if (apps != null && !apps.isEmpty()) {
+        // Apps usually opened at this hour lead; the rest follow by overall use.
+        List<String> nowApps = TimeOfDayUsage.top(TimeOfDayUsage.parse(getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .getString(TimeOfDayUsage.PREF_KEY, "")),
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), maxSuggestions,
+                java.util.Collections.singleton(getPackageName()));
+        if (apps == null || apps.isEmpty()) {
+            // Cold start: the full app list is still loading. Fill from the hour's apps directly
+            // (a few package lookups) so the list doesn't grow from 3 rows to 6 a moment later.
+            PackageManager pm = getPackageManager();
+            for (String pkg : nowApps) {
+                if (appCount >= maxSuggestions) break;
+                Intent launch = pm.getLaunchIntentForPackage(pkg);
+                if (launch == null || !seenAppPkgs.add(pkg)) continue;
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                SearchItem item = new SearchItem();
+                try {
+                    item.title = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+                } catch (Exception e) {
+                    continue;
+                }
+                item.subtitle = "Suggested app";
+                item.badge = "Suggested";
+                item.appPackage = pkg;
+                item.intent = launch;
+                item.score = appCount;
+                suggestions.add(item);
+                appCount++;
+            }
+        } else {
             List<AppEntry> rankedApps = new ArrayList<>(apps);
             rankedApps.sort((a, b) -> {
+                int ta = nowApps.indexOf(a.packageName), tb = nowApps.indexOf(b.packageName);
+                if (ta != tb) return Integer.compare(ta < 0 ? Integer.MAX_VALUE : ta, tb < 0 ? Integer.MAX_VALUE : tb);
                 int ca = ((hits != null && hits.containsKey(a.titleLower + "|App"))
                         ? hits.get(a.titleLower + "|App") : 0) + getIdleAppBoost(a.titleLower);
                 int cb = ((hits != null && hits.containsKey(b.titleLower + "|App"))
                         ? hits.get(b.titleLower + "|App") : 0) + getIdleAppBoost(b.titleLower);
                 return Integer.compare(cb, ca);
             });
-            int appCount = 0;
             for (AppEntry app : rankedApps) {
-                if (appCount >= 5) break;
+                if (appCount >= maxSuggestions) break;
                 if (!seenAppPkgs.add(app.packageName)) continue;
                 SearchItem item = new SearchItem();
                 item.title = app.title;
@@ -1619,6 +1852,11 @@ public class SpotlightActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
+        }
+
+        // Cap the list: keep the recents, drop the lowest-ranked suggested apps (they come first in the list).
+        while (suggestions.size() > maxSuggestions && appCount > 0) {
+            suggestions.remove(--appCount);
         }
 
         displayedResults.clear();
@@ -1690,9 +1928,16 @@ public class SpotlightActivity extends Activity {
                 String[] qTokens = qLower.split("\\s+");
                 Map<String, Integer> hits = sLearnedHits;
                 String idleInAppRaw = (sIdleInAppRecs != null) ? sIdleInAppRecs : "";
+                Map<String, Integer> termAffinity = inAppTermAffinity(qLower);
+                String qCategory = queryCategory(qLower);
                 for (AppEntry app : searchable) {
+                    // Apps reached only through ACTION_SEARCH mostly drop the query and just open (Reddit,
+                    // Prime Video, Netflix on this phone), so they stay out of the suggestions; "/app" still reaches them.
+                    if (app.searchUrlTemplate == null) continue;
                     int prio = searchablePriority(app.packageName);
-                    if (prio > 3) continue;
+                    if (prio > 3 && appCategory(app.packageName) == null
+                            && !termAffinity.containsKey(app.packageName)) continue;
+                    prio = Math.min(prio, 3);
                     boolean appMentioned = mentionsApp(qTokens, app.titleLower);
                     String effectiveQuery = appMentioned ? stripAppMention(query, app.titleLower) : query;
                     SearchItem inApp = new SearchItem();
@@ -1704,15 +1949,21 @@ public class SpotlightActivity extends Activity {
                     int appInAppHits = (hits != null && hits.containsKey("inapp:" + app.packageName))
                             ? hits.get("inapp:" + app.packageName) : 0;
                     int idleBoost = idleInAppRaw.contains(app.packageName) ? 12 : 0;
-                    int learned = getLearnedBoost(qLower, app.titleLower, "In-App")
-                            + Math.min(80, appInAppHits * 6) + idleBoost;
+                    // What this app was picked for before with these words, and whether the words fit the app.
+                    Integer affinityObj = termAffinity.get(app.packageName);
+                    int affinity = affinityObj != null ? affinityObj : 0;
+                    if (qCategory != null && qCategory.equals(appCategory(app.packageName))) affinity += 120;
+                    int learned = Math.min(80, appInAppHits * 6) + idleBoost + affinity;
+                    // Strong learned/content fit: ranks above the web row, still below real on-device matches.
                     inApp.score = appMentioned
                             ? computeRankScore(prio * 2, 180, learned)
+                            : affinity >= 150
+                            ? computeRankScore(0, 600, Math.min(200, learned))
                             : computeRankScore(prio * 4, 800, Math.min(120, learned));
                     inAppScored.add(inApp);
                 }
                 Collections.sort(inAppScored, Comparator.comparingInt(a -> a.score));
-                int limit = Math.min(6, inAppScored.size());
+                int limit = Math.min(3, inAppScored.size());
                 for (int i = 0; i < limit; i++) {
                     displayedResults.add(inAppScored.get(i));
                 }
@@ -1780,6 +2031,8 @@ public class SpotlightActivity extends Activity {
             item.subtitle = e.phone != null ? e.phone : "";
             item.badge = "Contact";
             item.contactUri = contactUri;
+            item.contactPhone = e.phone;
+            item.waDataId = Math.max(0, e.whatsappDataId);
             item.iconResId = R.drawable.ic_contact;
             item.intent = new Intent(Intent.ACTION_VIEW, contactUri);
             item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1850,6 +2103,7 @@ public class SpotlightActivity extends Activity {
                     item.subtitle = number != null ? number : "";
                     item.badge = "Contact";
                     item.contactUri = contactUri;
+                    item.contactPhone = number;
                     item.iconResId = R.drawable.ic_contact;
                     item.intent = new Intent(Intent.ACTION_VIEW, contactUri);
                     item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1868,7 +2122,10 @@ public class SpotlightActivity extends Activity {
         return out;
     }
 
-    private List<SearchItem> queryStorageFiles(String query, String qLower, List<String> qVariants, int limit) {
+    private android.os.CancellationSignal fileQueryCancel;
+
+    private List<SearchItem> queryStorageFiles(String query, String qLower, List<String> qVariants, int limit,
+                                               android.os.CancellationSignal cancel) {
         List<SearchItem> out = new ArrayList<>();
         Cursor c = null;
         final int queryLimit = 24;
@@ -1904,11 +2161,11 @@ public class SpotlightActivity extends Activity {
                 args.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION,
                         ContentResolver.QUERY_SORT_DIRECTION_DESCENDING);
                 args.putInt(ContentResolver.QUERY_ARG_LIMIT, queryLimit);
-                c = getContentResolver().query(filesUri, projection, args, null);
+                c = getContentResolver().query(filesUri, projection, args, cancel);
             } else {
                 c = getContentResolver().query(
                         filesUri, projection, selection, selArgs,
-                        MediaStore.Files.FileColumns.DATE_MODIFIED + " DESC LIMIT " + queryLimit);
+                        MediaStore.Files.FileColumns.DATE_MODIFIED + " DESC LIMIT " + queryLimit, cancel);
             }
 
             List<String> recentFolders = sRecentFolders;
@@ -2077,6 +2334,16 @@ public class SpotlightActivity extends Activity {
                             return;
                         } catch (Exception ignored) {
                         }
+                    }
+                }
+                if ("In-App".equals(item.badge) && item.intent.getData() != null) {
+                    // App can't take the link: show the same search on the web instead of a chooser.
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, item.intent.getData())
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                        finish();
+                        return;
+                    } catch (Exception ignored) {
                     }
                 }
                 try {
@@ -2337,19 +2604,66 @@ public class SpotlightActivity extends Activity {
                 .show();
     }
 
+    private android.media.session.MediaController mediaController;
+    private boolean mediaAccess;
+    private final android.media.session.MediaController.Callback mediaCallback =
+            new android.media.session.MediaController.Callback() {
+                @Override
+                public void onMetadataChanged(android.media.MediaMetadata metadata) { bindMediaSession(); }
+
+                @Override
+                public void onPlaybackStateChanged(android.media.session.PlaybackState state) { updatePlayPauseIcon(); }
+
+                @Override
+                public void onSessionDestroyed() { refreshMediaSession(); }
+            };
+
     private void setupMediaControlsBar() {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        findViewById(R.id.btn_media_prev).setOnClickListener(v ->
-                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS, "Previous track"));
+        findViewById(R.id.media_art).setClipToOutline(true);
+        findViewById(R.id.btn_media_prev).setOnClickListener(v -> {
+            if (mediaController != null) mediaController.getTransportControls().skipToPrevious();
+            else dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+        });
         if (btnMediaPlayPause != null) {
             btnMediaPlayPause.setOnClickListener(v -> {
-                boolean wasPlaying = am != null && am.isMusicActive();
-                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, wasPlaying ? "Paused" : "Playing");
-                btnMediaPlayPause.setImageResource(wasPlaying ? R.drawable.ic_media_play : R.drawable.ic_media_pause);
+                boolean wasPlaying = isMediaPlaying(am);
+                if (mediaController != null) {
+                    if (wasPlaying) mediaController.getTransportControls().pause();
+                    else mediaController.getTransportControls().play();
+                } else {
+                    dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                    // No session to follow: re-read the real state once the player has reacted.
+                    mainHandler.postDelayed(this::updatePlayPauseIcon, 350);
+                    mainHandler.postDelayed(this::updatePlayPauseIcon, 900);
+                }
+                // With a session the icon changes only when the player reports it (mediaCallback).
             });
         }
-        findViewById(R.id.btn_media_next).setOnClickListener(v ->
-                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT, "Next track"));
+        findViewById(R.id.btn_media_next).setOnClickListener(v -> {
+            if (mediaController != null) mediaController.getTransportControls().skipToNext();
+            else dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT);
+        });
+        findViewById(R.id.media_volume_icon).setOnClickListener(v -> {
+            if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
+            syncVolumeUi(); // the volume broadcast confirms it too
+        });
+        View.OnClickListener openPlayer = v -> {
+            if (!mediaAccess) {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            }
+            android.app.PendingIntent pi = mediaController != null ? mediaController.getSessionActivity() : null;
+            if (pi != null) {
+                try {
+                    pi.send();
+                    finish();
+                } catch (Exception ignored) {
+                }
+            }
+        };
+        findViewById(R.id.media_art).setOnClickListener(openPlayer);
+        findViewById(R.id.media_info).setOnClickListener(openPlayer);
 
         if (mediaVolumeSeek != null && am != null) {
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
@@ -2377,25 +2691,156 @@ public class SpotlightActivity extends Activity {
     }
 
     private void syncMediaVolumeBar() {
+        syncVolumeUi();
+        refreshMediaSession();
+    }
+
+    private void syncVolumeUi() {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
         if (am == null || mediaVolumeSeek == null) return;
         int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
-        int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+        boolean muted = am.isStreamMute(AudioManager.STREAM_MUSIC);
+        int cur = muted ? 0 : am.getStreamVolume(AudioManager.STREAM_MUSIC);
         mediaVolumeSeek.setMax(max);
         mediaVolumeSeek.setProgress(cur);
         if (mediaVolumePct != null) {
-            mediaVolumePct.setText(Math.round((cur * 100f) / max) + "%");
+            mediaVolumePct.setText(muted ? "Muted" : Math.round((cur * 100f) / max) + "%");
         }
-        if (btnMediaPlayPause != null) {
-            btnMediaPlayPause.setImageResource(am.isMusicActive() ? R.drawable.ic_media_pause : R.drawable.ic_media_play);
+        ImageView icon = findViewById(R.id.media_volume_icon);
+        if (icon != null) {
+            icon.setImageResource(muted || cur == 0 ? R.drawable.ic_volume_off : R.drawable.ic_volume);
+            icon.setContentDescription(muted ? "Unmute" : "Mute");
         }
     }
 
-    private void dispatchMediaKey(AudioManager am, int keyCode, String label) {
+    // Hardware keys, other apps and the system panel change volume too; follow them while search is open.
+    private final android.content.BroadcastReceiver volumeReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            syncVolumeUi();
+        }
+    };
+    private boolean volumeReceiverOn;
+
+    private void listenForVolume(boolean on) {
+        if (on == volumeReceiverOn) return;
+        volumeReceiverOn = on;
+        if (on) {
+            android.content.IntentFilter f = new android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+            f.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(volumeReceiver, f, Context.RECEIVER_EXPORTED); // system broadcast; carries no data we trust
+            else registerReceiver(volumeReceiver, f);
+        } else {
+            unregisterReceiver(volumeReceiver);
+        }
+    }
+
+    /** Picks the playing (else most recent) media session and follows it while search is open. */
+    private void refreshMediaSession() {
+        android.media.session.MediaController next = null;
+        try {
+            android.media.session.MediaSessionManager msm = getSystemService(android.media.session.MediaSessionManager.class);
+            android.content.ComponentName listener = new android.content.ComponentName(this, MediaListenerService.class);
+            List<android.media.session.MediaController> sessions = msm.getActiveSessions(listener);
+            mediaAccess = true;
+            if (!sessionsListenerOn) { // another app starting playback switches the card to it
+                msm.addOnActiveSessionsChangedListener(sessionsListener, listener, mainHandler);
+                sessionsListenerOn = true;
+            }
+            for (android.media.session.MediaController c : sessions) {
+                android.media.session.PlaybackState st = c.getPlaybackState();
+                if (st != null && st.getState() == android.media.session.PlaybackState.STATE_PLAYING) { next = c; break; }
+                if (next == null) next = c;
+            }
+        } catch (SecurityException e) {
+            mediaAccess = false; // notification access not granted yet
+        } catch (Exception ignored) {
+        }
+        if (mediaController == null || next == null
+                || !mediaController.getSessionToken().equals(next.getSessionToken())) {
+            if (mediaController != null) mediaController.unregisterCallback(mediaCallback);
+            mediaController = next;
+            if (next != null) next.registerCallback(mediaCallback, mainHandler);
+        }
+        bindMediaSession();
+    }
+
+    private boolean sessionsListenerOn;
+    private final android.media.session.MediaSessionManager.OnActiveSessionsChangedListener sessionsListener =
+            controllers -> refreshMediaSession();
+
+    private void releaseMediaSession() {
+        if (sessionsListenerOn) {
+            getSystemService(android.media.session.MediaSessionManager.class).removeOnActiveSessionsChangedListener(sessionsListener);
+            sessionsListenerOn = false;
+        }
+        if (mediaController != null) {
+            mediaController.unregisterCallback(mediaCallback);
+            mediaController = null;
+        }
+    }
+
+    private void bindMediaSession() {
+        if (mediaControlCard == null) return;
+        ImageView art = findViewById(R.id.media_art);
+        TextView title = findViewById(R.id.media_title);
+        TextView artist = findViewById(R.id.media_artist);
+        android.media.MediaMetadata md = mediaController != null ? mediaController.getMetadata() : null;
+        android.graphics.Bitmap bmp = null;
+        if (md != null) {
+            bmp = md.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (bmp == null) bmp = md.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART);
+            if (bmp == null) bmp = md.getBitmap(android.media.MediaMetadata.METADATA_KEY_DISPLAY_ICON);
+            CharSequence t = md.getText(android.media.MediaMetadata.METADATA_KEY_TITLE);
+            CharSequence a = md.getText(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+            title.setText(t != null && t.length() > 0 ? t : "Unknown track");
+            artist.setText(a != null ? a : "");
+        } else if (!mediaAccess) {
+            title.setText("Show what's playing");
+            artist.setText("Tap to allow notification access");
+        } else {
+            title.setText("Nothing playing");
+            artist.setText("");
+        }
+        int pad = bmp != null ? 0 : Math.round(14 * getResources().getDisplayMetrics().density);
+        art.setPadding(pad, pad, pad, pad);
+        if (bmp != null) art.setImageBitmap(bmp);
+        else art.setImageResource(R.drawable.ic_file_audio);
+        tintMediaCard(bmp);
+        updatePlayPauseIcon();
+    }
+
+    // Card takes a muted shade of the cover, like a now-playing tile.
+    private void tintMediaCard(android.graphics.Bitmap bmp) {
+        if (!(mediaControlCard.getBackground() instanceof android.graphics.drawable.GradientDrawable)) return;
+        android.graphics.drawable.GradientDrawable bg =
+                (android.graphics.drawable.GradientDrawable) mediaControlCard.getBackground().mutate();
+        int base = 0xE6241711;
+        if (bmp == null) { bg.setColor(base); return; }
+        int avg = android.graphics.Bitmap.createScaledBitmap(bmp, 1, 1, true).getPixel(0, 0);
+        float k = 0.35f;
+        int r = Math.round(0x24 * (1 - k) + android.graphics.Color.red(avg) * k);
+        int g = Math.round(0x17 * (1 - k) + android.graphics.Color.green(avg) * k);
+        int b = Math.round(0x11 * (1 - k) + android.graphics.Color.blue(avg) * k);
+        bg.setColor(android.graphics.Color.argb(0xE6, r, g, b));
+    }
+
+    private boolean isMediaPlaying(AudioManager am) {
+        android.media.session.PlaybackState st = mediaController != null ? mediaController.getPlaybackState() : null;
+        if (st != null) return st.getState() == android.media.session.PlaybackState.STATE_PLAYING;
+        return am != null && am.isMusicActive();
+    }
+
+    private void updatePlayPauseIcon() {
+        if (btnMediaPlayPause == null) return;
+        boolean playing = isMediaPlaying((AudioManager) getSystemService(AUDIO_SERVICE));
+        btnMediaPlayPause.setImageResource(playing ? R.drawable.ic_media_pause : R.drawable.ic_media_play);
+    }
+
+    private void dispatchMediaKey(AudioManager am, int keyCode) {
         if (am == null) return;
         am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
         am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
-        Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
     }
 
     private static boolean isInsideAndroidFolder(String relPath, String filePath) {
@@ -2466,6 +2911,8 @@ public class SpotlightActivity extends Activity {
         List<RecentEntry> list = new ArrayList<>();
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         String raw = prefs.getString(KEY_RECENT_ITEMS, "");
+        // Builds compiled without -encoding UTF-8 saved "•"/"—" garbled; repair those saved rows on read.
+        raw = raw.replace("â€¢", "•").replace("â€”", "—");
         if (!raw.isEmpty()) {
             for (String line : raw.split("\n")) {
                 if (line.isEmpty()) continue;
@@ -2593,10 +3040,17 @@ public class SpotlightActivity extends Activity {
         String titleLower = item.title.toLowerCase(Locale.ROOT);
         String itemKey = titleLower + "|" + (item.badge != null ? item.badge : "");
 
+        boolean inApp = "In-App".equals(item.badge);
         Map<String, Integer> hits = (sLearnedHits != null) ? new HashMap<>(sLearnedHits) : loadCountMap(KEY_LEARNED_HITS);
-        int h = hits.containsKey(itemKey) ? hits.get(itemKey) : 0;
-        hits.put(itemKey, Math.min(50, h + 1));
-        if (("In-App".equals(item.badge) || isSlashCommand(query))
+        // In-App titles embed the query, so each would be a one-off key pushing real learning out of
+        // the capped maps; they learn through "inapp:<pkg>" and the word map instead.
+        if (!inApp) {
+            int h = hits.containsKey(itemKey) ? hits.get(itemKey) : 0;
+            hits.put(itemKey, Math.min(50, h + 1));
+        } else if (query != null && item.appPackage != null) {
+            recordInAppTerms(query, item.appPackage);
+        }
+        if ((inApp || isSlashCommand(query))
                 && item.appPackage != null && !item.appPackage.isEmpty()) {
             String appHitKey = "inapp:" + item.appPackage;
             int ah = hits.containsKey(appHitKey) ? hits.get(appHitKey) : 0;
@@ -2620,7 +3074,7 @@ public class SpotlightActivity extends Activity {
         saveCountMap(KEY_LEARNED_HITS, hits);
         sQueryCache.evictAll();
 
-        if (query != null && !query.trim().isEmpty()) {
+        if (!inApp && query != null && !query.trim().isEmpty()) {
             String qLower = query.trim().toLowerCase(Locale.ROOT);
             String assocKey = qLower + "=>" + itemKey;
             Map<String, Integer> assoc = (sLearnedAssoc != null) ? new HashMap<>(sLearnedAssoc) : loadCountMap(KEY_LEARNED_ASSOC);
@@ -2631,6 +3085,46 @@ public class SpotlightActivity extends Activity {
             saveCountMap(KEY_LEARNED_ASSOC, assoc);
             sQueryCache.evictAll();
         }
+    }
+
+    private void recordInAppTerms(String query, String pkg) {
+        String appTitleLower = "";
+        List<AppEntry> searchable = sSearchableApps;
+        if (searchable != null) {
+            for (AppEntry a : searchable) if (a.packageName.equals(pkg)) { appTitleLower = a.titleLower; break; }
+        }
+        Map<String, Integer> terms = (sInAppTerms != null) ? new HashMap<>(sInAppTerms) : loadCountMap(KEY_INAPP_TERMS);
+        for (String t : contentTerms(query.toLowerCase(Locale.ROOT), appTitleLower)) {
+            String key = t + "=>" + pkg;
+            Integer c = terms.get(key);
+            terms.put(key, Math.min(20, (c != null ? c : 0) + 1));
+        }
+        trimCountMap(terms);
+        sInAppTerms = terms;
+        saveCountMap(KEY_INAPP_TERMS, terms);
+    }
+
+    /** package -> boost from earlier "Search in" picks whose words match (or start with) the typed words. */
+    private Map<String, Integer> inAppTermAffinity(String qLower) {
+        Map<String, Integer> terms = sInAppTerms;
+        if (terms == null) sInAppTerms = terms = loadCountMap(KEY_INAPP_TERMS);
+        Map<String, Integer> out = new HashMap<>();
+        if (terms.isEmpty()) return out;
+        List<String> typed = contentTerms(qLower, null);
+        for (Map.Entry<String, Integer> e : terms.entrySet()) {
+            String k = e.getKey();
+            int sep = k.indexOf("=>");
+            if (sep <= 0) continue;
+            String word = k.substring(0, sep);
+            for (String t : typed) {
+                if (word.equals(t) || word.startsWith(t)) {
+                    out.merge(k.substring(sep + 2), Math.min(150, e.getValue() * 60), Integer::sum);
+                    break;
+                }
+            }
+        }
+        for (Map.Entry<String, Integer> e : out.entrySet()) e.setValue(Math.min(300, e.getValue()));
+        return out;
     }
 
     private static void loadIdleLayerIfUpdated(Context ctx) {
@@ -3050,7 +3544,7 @@ public class SpotlightActivity extends Activity {
                 if (c.whatsappDataId > 0) {
                     Uri waUri = ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, c.whatsappDataId);
                     chatIntent = new Intent(Intent.ACTION_VIEW);
-                    chatIntent.setDataAndType(waUri, "vnd.android.cursor.item/vnd.whatsapp.profile");
+                    chatIntent.setDataAndType(waUri, "vnd.android.cursor.item/vnd.com.whatsapp.profile");
                     chatIntent.setPackage("com.whatsapp");
                 } else if (c.phone != null) {
                     String digits = c.phone.replaceAll("[^0-9]", "");
@@ -3143,6 +3637,61 @@ public class SpotlightActivity extends Activity {
         });
     }
 
+    private static final int REQ_CALL = 104;
+    private SearchItem pendingCall;
+
+    private Drawable whatsAppIcon() {
+        Drawable d = iconCache.get("com.whatsapp");
+        if (d == null) {
+            try {
+                d = getPackageManager().getApplicationIcon("com.whatsapp");
+                iconCache.put("com.whatsapp", d);
+            } catch (Exception ignored) {
+            }
+        }
+        return d;
+    }
+
+    private void callContact(SearchItem item) {
+        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            pendingCall = item;
+            requestPermissions(new String[]{Manifest.permission.CALL_PHONE}, REQ_CALL);
+            return;
+        }
+        startCall(item, Intent.ACTION_CALL);
+    }
+
+    private void startCall(SearchItem item, String action) {
+        recordLearnedPattern(currentQuery, item);
+        Intent call = new Intent(action, Uri.fromParts("tel", item.contactPhone, null))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        runAfterUnlock(() -> {
+            try {
+                startActivity(call);
+                finish();
+            } catch (Exception e) {
+                Toast.makeText(this, "Couldn't start the call", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void openWhatsAppChat(SearchItem item) {
+        recordLearnedPattern(currentQuery, item);
+        Intent chat = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, item.waDataId),
+                        "vnd.android.cursor.item/vnd.com.whatsapp.profile")
+                .setPackage("com.whatsapp")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        runAfterUnlock(() -> {
+            try {
+                startActivity(chat);
+                finish();
+            } catch (Exception e) {
+                Toast.makeText(this, "Couldn't open WhatsApp", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     private final class ResultAdapter extends BaseAdapter {
         private final Drawable fallbackIcon = getDrawable(R.drawable.ic_search);
 
@@ -3184,6 +3733,24 @@ public class SpotlightActivity extends Activity {
             ((TextView) v.findViewById(R.id.item_title)).setText(item.title);
             ((TextView) v.findViewById(R.id.item_subtitle)).setText(item.subtitle);
             ((TextView) v.findViewById(R.id.item_badge)).setText(item.badge);
+
+            boolean contactRow = "Contact".equals(item.badge) && item.contactPhone != null && !item.contactPhone.isEmpty();
+            ImageView btnCall = v.findViewById(R.id.btn_call);
+            btnCall.setVisibility(contactRow ? View.VISIBLE : View.GONE);
+            if (contactRow) {
+                btnCall.setContentDescription("Call " + item.title);
+                btnCall.setOnClickListener(view -> callContact(item));
+            }
+            ImageView btnWa = v.findViewById(R.id.btn_whatsapp);
+            Drawable waIcon = (contactRow && item.waDataId > 0) ? whatsAppIcon() : null;
+            btnWa.setVisibility(waIcon != null ? View.VISIBLE : View.GONE);
+            if (waIcon != null) {
+                btnWa.setImageDrawable(waIcon);
+                btnWa.setContentDescription("WhatsApp " + item.title);
+                btnWa.setOnClickListener(view -> openWhatsAppChat(item));
+            }
+            // The buttons say what the row is; the badge would only crowd them.
+            v.findViewById(R.id.item_badge).setVisibility(contactRow ? View.GONE : View.VISIBLE);
 
             ImageView btnRowAction = v.findViewById(R.id.btn_row_action);
             if ("App".equals(item.badge) && item.canUninstall && item.appPackage != null) {

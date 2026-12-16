@@ -2,6 +2,8 @@
 <resources>
     <string name="app_name">Spotlight</string>
     <string name="widget_name">Spotlight Search Bar</string>
+    <string name="time_apps_widget_name">Apps for now</string>
+    <string name="time_apps_widget_desc">The apps you usually open at this time of day</string>
     <string name="clock_widget_name">Minimal Espresso Clock</string>
     <string name="clock_widget_desc">5×1 clock with greeting &amp; tap-to-search</string>
     <string name="spotlight_widget_desc">5×1 Spotlight search bar</string>

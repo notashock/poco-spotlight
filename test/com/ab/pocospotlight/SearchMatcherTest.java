@@ -51,6 +51,12 @@ public class SearchMatcherTest {
         check("rank base", SearchMatcher.computeRankScore(0, 100, 0), 100);
         check("rank learned capped", SearchMatcher.computeRankScore(0, 100, 10000), 1);
         check("rank tier", SearchMatcher.computeRankScore(4, 100, 0), 3100);
+        check("category food", SearchMatcher.queryCategory("chicken biryani"), "food");
+        check("category last word wins", SearchMatcher.queryCategory("iphone review"), "video");
+        check("category none", SearchMatcher.queryCategory("ashok"), null);
+        check("app category music before video", SearchMatcher.appCategory("com.google.android.apps.youtube.music"), "music");
+        check("app category video", SearchMatcher.appCategory("com.google.android.youtube"), "video");
+        check("terms drop filler and app name", SearchMatcher.contentTerms("search iphone 15 case on amazon", "amazon shopping").toString(), "[iphone, case]");
 
         if (failures > 0) {
             System.out.println(failures + " check(s) failed");

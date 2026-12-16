@@ -46,6 +46,29 @@
     </LinearLayout>
 
     <ImageView
+        android:id="@+id/btn_whatsapp"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginStart="6dp"
+        android:background="@drawable/bg_row_chip"
+        android:contentDescription="WhatsApp"
+        android:focusable="false"
+        android:padding="7dp"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/btn_call"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_row_chip"
+        android:contentDescription="Call"
+        android:focusable="false"
+        android:padding="8dp"
+        android:src="@drawable/ic_call"
+        android:visibility="gone" />
+
+    <ImageView
         android:id="@+id/btn_row_action"
         android:layout_width="34dp"
         android:layout_height="34dp"

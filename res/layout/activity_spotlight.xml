@@ -140,69 +140,126 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_card_espresso"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
+            android:orientation="vertical"
             android:paddingStart="12dp"
-            android:paddingTop="8dp"
+            android:paddingTop="12dp"
             android:paddingEnd="12dp"
-            android:paddingBottom="8dp"
+            android:paddingBottom="6dp"
             android:visibility="gone">
 
-            <ImageView
-                android:id="@+id/btn_media_prev"
-                android:layout_width="34dp"
-                android:layout_height="32dp"
-                android:background="@drawable/bg_widget_pill"
-                android:contentDescription="Previous track"
-                android:padding="6dp"
-                android:src="@drawable/ic_media_prev" />
-
-            <ImageView
-                android:id="@+id/btn_media_play_pause"
-                android:layout_width="38dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_widget_pill"
-                android:contentDescription="Play or pause"
-                android:padding="6dp"
-                android:src="@drawable/ic_media_play" />
-
-            <ImageView
-                android:id="@+id/btn_media_next"
-                android:layout_width="34dp"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/bg_widget_pill"
-                android:contentDescription="Next track"
-                android:padding="6dp"
-                android:src="@drawable/ic_media_next" />
-
-            <ImageView
-                android:layout_width="18dp"
-                android:layout_height="18dp"
-                android:layout_marginStart="12dp"
-                android:contentDescription="Volume"
-                android:src="@drawable/ic_volume" />
-
-            <SeekBar
-                android:id="@+id/media_volume_seek"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="4dp"
-                android:layout_weight="1"
-                android:progressTint="#E5A96D"
-                android:thumbTint="#F5EDE4" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/media_volume_pct"
-                android:layout_width="34dp"
+                <ImageView
+                    android:id="@+id/media_art"
+                    android:layout_width="52dp"
+                    android:layout_height="52dp"
+                    android:background="@drawable/bg_media_art"
+                    android:contentDescription="Album art"
+                    android:padding="14dp"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/ic_file_audio" />
+
+                <LinearLayout
+                    android:id="@+id/media_info"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/media_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:text="Nothing playing"
+                        android:textColor="#F5EDE4"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/media_artist"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="#B8A693"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <ImageView
+                    android:id="@+id/btn_media_prev"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_media_btn"
+                    android:contentDescription="Previous track"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_media_prev" />
+
+                <ImageView
+                    android:id="@+id/btn_media_play_pause"
+                    android:layout_width="42dp"
+                    android:layout_height="42dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:background="@drawable/bg_media_play"
+                    android:contentDescription="Play or pause"
+                    android:padding="10dp"
+                    android:src="@drawable/ic_media_play"
+                    android:tint="#241711" />
+
+                <ImageView
+                    android:id="@+id/btn_media_next"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:background="@drawable/bg_media_btn"
+                    android:contentDescription="Next track"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_media_next" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="sans-serif-medium"
-                android:gravity="end"
-                android:text="50%"
-                android:textColor="#CBBBA8"
-                android:textSize="11sp" />
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/media_volume_icon"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:alpha="0.85"
+                    android:background="@drawable/bg_media_btn"
+                    android:contentDescription="Mute"
+                    android:padding="8dp"
+                    android:src="@drawable/ic_volume" />
+
+                <SeekBar
+                    android:id="@+id/media_volume_seek"
+                    android:layout_width="0dp"
+                    android:layout_height="32dp"
+                    android:layout_weight="1"
+                    android:progressBackgroundTint="#55E8DDD3"
+                    android:progressTint="#F5EDE4"
+                    android:thumbTint="#F5EDE4" />
+
+                <TextView
+                    android:id="@+id/media_volume_pct"
+                    android:layout_width="34dp"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="end"
+                    android:text="50%"
+                    android:textColor="#B8A693"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Search Bar anchored directly above Keyboard -->

@@ -247,4 +247,55 @@ final class SearchMatcher {
             return null;
         }
     }
+
+    // ---- "Search in <app>" content hints ----
+    private static final java.util.Map<String, String> TERM_CATEGORY = new java.util.HashMap<>();
+    private static void cat(String c, String... words) { for (String w : words) TERM_CATEGORY.put(w, c); }
+    static {
+        cat("music", "song", "songs", "lyrics", "album", "playlist", "remix", "lofi", "music", "singer", "dj", "bgm");
+        cat("video", "trailer", "movie", "movies", "review", "tutorial", "vlog", "episode", "series", "video",
+                "videos", "podcast", "highlights", "how", "unboxing", "watch", "teaser");
+        cat("shop", "buy", "price", "case", "cover", "shoes", "shirt", "tshirt", "jeans", "watch", "earbuds",
+                "headphones", "charger", "cable", "laptop", "phone", "iphone", "samsung", "kurta", "saree", "bag",
+                "deal", "deals", "offer", "offers", "cheap", "dress", "mixer", "tv", "fridge");
+        cat("food", "pizza", "biryani", "burger", "food", "restaurant", "dosa", "idli", "cake", "coffee",
+                "chicken", "paneer", "momos", "noodles", "shawarma", "thali", "dinner", "lunch", "breakfast");
+        cat("grocery", "milk", "eggs", "bread", "vegetables", "fruits", "atta", "rice", "dal", "oil", "grocery");
+        cat("apps", "app", "apk", "install", "game", "games");
+    }
+
+    /** Category the query's words point to, or null. Later words win ("iphone review" -> video). */
+    static String queryCategory(String qLower) {
+        String found = null;
+        for (String t : qLower.split("\\s+")) {
+            String c = TERM_CATEGORY.get(t);
+            if (c != null) found = c;
+        }
+        return found;
+    }
+
+    static String appCategory(String pkg) {
+        if (pkg.contains("youtube.music") || pkg.contains("apple.android.music") || pkg.contains("spotify")
+                || pkg.contains("jiosaavn") || pkg.contains("gaana") || pkg.contains("wynk")) return "music";
+        if (pkg.contains("swiggy") || pkg.contains("zomato")) return "food";
+        if (pkg.contains("bigbasket") || pkg.contains("grofers") || pkg.contains("zepto")
+                || pkg.contains("jiomart") || pkg.contains("blinkit")) return "grocery";
+        if (pkg.contains("amazon") || pkg.contains("flipkart") || pkg.contains("meesho") || pkg.contains("myntra")
+                || pkg.contains("ajio") || pkg.contains("fsn.nds") || pkg.contains("tatacliq")) return "shop";
+        if (pkg.contains("youtube") || pkg.contains("netflix") || pkg.contains("avod") || pkg.contains("hotstar")) return "video";
+        if (pkg.equals("com.android.vending")) return "apps";
+        return null;
+    }
+
+    /** Words worth learning an app preference from: 3+ letters, not filler, not the app's own name. */
+    static List<String> contentTerms(String qLower, String appTitleLower) {
+        List<String> out = new ArrayList<>();
+        for (String t : qLower.split("[^\\p{L}\\p{N}]+")) {
+            if (t.length() < 3 || out.contains(t)) continue;
+            if (t.equals("for") || t.equals("the") || t.equals("and") || t.equals("search")) continue;
+            if (appTitleLower != null && appTitleLower.contains(t)) continue;
+            out.add(t);
+        }
+        return out;
+    }
 }

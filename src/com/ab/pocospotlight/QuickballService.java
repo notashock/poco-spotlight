@@ -333,13 +333,15 @@ public class QuickballService extends Service {
                     }
                     if (inRadialMenu) {
                         int chosen = hoveredIdx;
+                        // A quick flick may not reach a bubble: take the one it points at.
+                        if (chosen < 0) chosen = pickBubbleAt(event.getRawX(), event.getRawY(), dp(14), 180.0);
                         String chosenUri = (chosen >= 0 && chosen < radialIntentUris.size())
                                 ? radialIntentUris.get(chosen) : null;
-                        closeRadialArc(() -> {
-                            if (chosenUri != null) {
-                                launchRecentUri(chosenUri);
-                            }
-                        });
+                        // Launch first, close the arc alongside: no waiting on the close animation.
+                        if (chosenUri != null) {
+                            launchRecentUri(chosenUri, radialBubbles.get(chosen));
+                        }
+                        closeRadialArc(null);
                         scheduleCollapse();
                         return true;
                     }
@@ -380,6 +382,14 @@ public class QuickballService extends Service {
         Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
         launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
         launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
+        // Ball centre on screen, so search can grow out of it. Skipped in landscape: the activity opens
+        // in portrait, where these coordinates would point somewhere else.
+        if (ballView != null && ballView.isAttachedToWindow() && !isLandscape(this)) {
+            int[] loc = new int[2];
+            ballView.getLocationOnScreen(loc);
+            launch.putExtra(SpotlightActivity.EXTRA_ORIGIN_X, loc[0] + ballView.getWidth() / 2f);
+            launch.putExtra(SpotlightActivity.EXTRA_ORIGIN_Y, loc[1] + ballView.getHeight() / 2f);
+        }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         startActivity(launch);
         handler.postDelayed(() -> morphToArc(true), 260L);
@@ -550,9 +560,13 @@ public class QuickballService extends Service {
             bubble.setElevation(dp(10));
             Drawable icon = null;
             if (!pkg.isEmpty()) {
-                try {
-                    icon = pm.getApplicationIcon(pkg);
-                } catch (Exception ignored) {
+                icon = iconCache.get(pkg);
+                if (icon == null) {
+                    try {
+                        icon = pm.getApplicationIcon(pkg);
+                        iconCache.put(pkg, icon);
+                    } catch (Exception ignored) {
+                    }
                 }
             }
             if (icon != null) {
@@ -653,28 +667,33 @@ public class QuickballService extends Service {
         return R.drawable.ic_search;
     }
 
-    private void updateRadialHover(float rawX, float rawY) {
-        if (radialOverlay == null || radialBubbles.isEmpty() || radialAngles.isEmpty()) return;
+    private final android.util.LruCache<String, Drawable> iconCache = new android.util.LruCache<>(16);
+
+    /** Bubble whose angle is nearest the finger, or -1 if the finger is too close to the ball. */
+    private int pickBubbleAt(float rawX, float rawY, int minDist, double maxDiffDeg) {
         float ballCenterX = isOnRight
                 ? (dm.widthPixels - edgeMargin - ballSize / 2f)
                 : (edgeMargin + ballSize / 2f);
         float ballCenterY = lp.y + containerH / 2f;
         float inwardX = isOnRight ? (ballCenterX - rawX) : (rawX - ballCenterX);
         float dy = rawY - ballCenterY;
-        float distFromBall = (float) Math.hypot(inwardX, dy);
-
-        int newHover = -1;
-        if (distFromBall >= dp(22) && inwardX >= -dp(14)) {
-            double fingerDeg = Math.toDegrees(Math.atan2(dy, inwardX));
-            double bestDiff = 38.0;
-            for (int i = 0; i < radialAngles.size(); i++) {
-                double diff = Math.abs(fingerDeg - radialAngles.get(i));
-                if (diff < bestDiff) {
-                    bestDiff = diff;
-                    newHover = i;
-                }
+        if (Math.hypot(inwardX, dy) < minDist || inwardX < -dp(14)) return -1;
+        double fingerDeg = Math.toDegrees(Math.atan2(dy, inwardX));
+        int best = -1;
+        double bestDiff = maxDiffDeg;
+        for (int i = 0; i < radialAngles.size(); i++) {
+            double diff = Math.abs(fingerDeg - radialAngles.get(i));
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = i;
             }
         }
+        return best;
+    }
+
+    private void updateRadialHover(float rawX, float rawY) {
+        if (radialOverlay == null || radialBubbles.isEmpty() || radialAngles.isEmpty()) return;
+        int newHover = pickBubbleAt(rawX, rawY, dp(22), 38.0);
         if (newHover != hoveredIdx) {
             hoveredIdx = newHover;
             for (int i = 0; i < radialBubbles.size(); i++) {
@@ -774,7 +793,7 @@ public class QuickballService extends Service {
         return out;
     }
 
-    private void launchRecentUri(String intentUri) {
+    private void launchRecentUri(String intentUri, View from) {
         try {
             KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
             if (km != null && km.isKeyguardLocked()) {
@@ -786,7 +805,11 @@ public class QuickballService extends Service {
             }
             Intent i = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
+            // The app grows out of its bubble, which also reads faster than the default window animation.
+            android.os.Bundle opts = (from != null && from.isAttachedToWindow())
+                    ? android.app.ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.getWidth(), from.getHeight()).toBundle()
+                    : null;
+            startActivity(i, opts);
         } catch (Exception ignored) {
         }
     }
