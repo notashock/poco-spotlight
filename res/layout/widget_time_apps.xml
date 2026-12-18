@@ -1,56 +1,122 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Two rows of five; the second row hides when the widget is one cell tall. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/tod_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/bg_widget_pill"
     android:gravity="center"
-    android:orientation="horizontal"
+    android:orientation="vertical"
     android:paddingStart="8dp"
-    android:paddingEnd="8dp">
+    android:paddingTop="4dp"
+    android:paddingEnd="8dp"
+    android:paddingBottom="4dp">
 
-    <ImageView
-        android:id="@+id/tod_app_0"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
+    <LinearLayout
+        android:id="@+id/tod_row_0"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
         android:layout_weight="1"
-        android:contentDescription="App"
-        android:padding="6dp"
-        android:scaleType="fitCenter" />
+        android:gravity="center"
+        android:orientation="horizontal">
 
-    <ImageView
-        android:id="@+id/tod_app_1"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:contentDescription="App"
-        android:padding="6dp"
-        android:scaleType="fitCenter" />
+        <ImageView
+            android:id="@+id/tod_app_0"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
 
-    <ImageView
-        android:id="@+id/tod_app_2"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:contentDescription="App"
-        android:padding="6dp"
-        android:scaleType="fitCenter" />
+        <ImageView
+            android:id="@+id/tod_app_1"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
 
-    <ImageView
-        android:id="@+id/tod_app_3"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:contentDescription="App"
-        android:padding="6dp"
-        android:scaleType="fitCenter" />
+        <ImageView
+            android:id="@+id/tod_app_2"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
 
-    <ImageView
-        android:id="@+id/tod_app_4"
-        android:layout_width="0dp"
-        android:layout_height="match_parent"
+        <ImageView
+            android:id="@+id/tod_app_3"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+
+        <ImageView
+            android:id="@+id/tod_app_4"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/tod_row_1"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
         android:layout_weight="1"
-        android:contentDescription="App"
-        android:padding="6dp"
-        android:scaleType="fitCenter" />
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/tod_app_5"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+
+        <ImageView
+            android:id="@+id/tod_app_6"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+
+        <ImageView
+            android:id="@+id/tod_app_7"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+
+        <ImageView
+            android:id="@+id/tod_app_8"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+
+        <ImageView
+            android:id="@+id/tod_app_9"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:contentDescription="App"
+            android:padding="6dp"
+            android:scaleType="fitCenter" />
+    </LinearLayout>
 </LinearLayout>

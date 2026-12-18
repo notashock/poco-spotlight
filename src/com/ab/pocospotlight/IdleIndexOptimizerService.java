@@ -15,10 +15,8 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,11 +30,6 @@ public class IdleIndexOptimizerService extends JobService {
 
     private static final int JOB_ID = 7021;
     private static final String PREFS_NAME = "spotlight_prefs";
-    private static final String KEY_LEARNED_HITS = "learned_hits";
-    private static final String KEY_LEARNED_ASSOC = "learned_assoc";
-    private static final String KEY_IDLE_INAPP_RECS = "idle_recommended_inapp";
-    private static final String KEY_IDLE_APP_BOOSTS = "idle_app_boosts";
-    private static final String KEY_IDLE_LAST_MS = "idle_last_optimized_ms";
     private static final String LOG_FILE_NAME = "idle_optimizer.log";
     private static final long MAX_LOG_BYTES = 24 * 1024L;
 
@@ -92,11 +85,15 @@ public class IdleIndexOptimizerService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         new Thread(() -> {
+            String restartWhy = null;
             try {
                 optimizeAndClean(getApplicationContext(), "idle");
+                IndexSync.idleMaintenance(getApplicationContext());
+                restartWhy = AppHealth.idleCheck(getApplicationContext()); // job only runs while the device is idle
             } finally {
                 jobFinished(params, false);
             }
+            if (restartWhy != null) AppHealth.restartPhone(getApplicationContext(), "idle", restartWhy);
         }, "spotlight-idle-llm").start();
         return true;
     }
@@ -108,118 +105,36 @@ public class IdleIndexOptimizerService extends JobService {
 
     private static void optimizeAndClean(Context ctx, String trigger) {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        Map<String, Integer> hits = parseMap(prefs.getString(KEY_LEARNED_HITS, ""));
-        Map<String, Integer> assoc = parseMap(prefs.getString(KEY_LEARNED_ASSOC, ""));
+        Map<String, Integer> hits = TimeOfDayUsage.parse(prefs.getString(LearnedRanking.KEY_HITS, ""));
+        Map<String, Integer> assoc = TimeOfDayUsage.parse(prefs.getString(LearnedRanking.KEY_ASSOC, ""));
 
-        int hitsBefore = hits.size();
-        int assocBefore = assoc.size();
-
-        // 1. Self-cleaner: prune 1-hit noise and decay oversized learned maps
-        int hitsRemoved = 0;
-        boolean hitsChanged = false;
-        if (hits.size() > 60) {
-            List<String> toRemove = new ArrayList<>();
-            for (Map.Entry<String, Integer> e : hits.entrySet()) {
-                if (e.getValue() <= 1) {
-                    toRemove.add(e.getKey());
-                } else if (e.getValue() > 40) {
-                    e.setValue(e.getValue() - 1);
-                    hitsChanged = true;
-                }
-            }
-            for (String k : toRemove) {
-                hits.remove(k);
-                hitsRemoved++;
-            }
-        }
-
-        int assocRemoved = 0;
-        if (assoc.size() > 45) {
-            List<String> toRemove = new ArrayList<>();
-            for (Map.Entry<String, Integer> e : assoc.entrySet()) {
-                if (e.getValue() <= 1) {
-                    toRemove.add(e.getKey());
-                }
-            }
-            for (String k : toRemove) {
-                assoc.remove(k);
-                assocRemoved++;
-            }
-        }
+        // 1. Self-cleaner + 2. app / "Search in" recommender over the learned maps
+        LearnedRanking.IdlePass pass = LearnedRanking.idlePass(hits, assoc);
 
         long cutoffMs = System.currentTimeMillis() - (24L * 60L * 60L * 1000L);
         long bytesFreed = cleanOldFiles(ctx.getCacheDir(), cutoffMs)
                 + cleanOldFiles(ctx.getCodeCacheDir(), cutoffMs);
 
-        // 2. Lightweight classifier & time-of-day recommender on top of real-time index
-        Map<String, Double> appScores = new HashMap<>();
-        Map<String, Double> inAppScores = new HashMap<>();
+        SharedPreferences.Editor ed = prefs.edit()
+                .putString(LearnedRanking.KEY_IDLE_INAPP_RECS, String.join("\n", pass.topInApp))
+                .putString(LearnedRanking.KEY_IDLE_APP_BOOSTS, TimeOfDayUsage.serialize(pass.appBoosts))
+                .putLong(LearnedRanking.KEY_IDLE_LAST_MS, System.currentTimeMillis());
+        if (pass.hitsChanged) ed.putString(LearnedRanking.KEY_HITS, TimeOfDayUsage.serialize(pass.hits));
+        if (pass.assocChanged) ed.putString(LearnedRanking.KEY_ASSOC, TimeOfDayUsage.serialize(pass.assoc));
+        ed.apply();
+
+        // 3. Write compact diagnostic log
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         String bucket = (hour >= 5 && hour < 12) ? "morning"
                 : (hour >= 12 && hour < 17) ? "afternoon"
                 : (hour >= 17 && hour < 22) ? "evening" : "night";
-
-        for (Map.Entry<String, Integer> e : hits.entrySet()) {
-            String k = e.getKey();
-            int val = e.getValue();
-            if (k.startsWith("inapp:")) {
-                String pkg = k.substring(6);
-                inAppScores.put(pkg, inAppScores.getOrDefault(pkg, 0.0) + val * 1.5);
-            } else if (k.endsWith("|App")) {
-                String title = k.substring(0, k.length() - 4);
-                appScores.put(title, appScores.getOrDefault(title, 0.0) + val * 1.2);
-            }
-        }
-
-        for (Map.Entry<String, Integer> e : assoc.entrySet()) {
-            String k = e.getKey();
-            int sep = k.indexOf("=>");
-            if (sep <= 0) continue;
-            String q = k.substring(0, sep).toLowerCase(Locale.ROOT);
-            String target = k.substring(sep + 2);
-            double weight = e.getValue() * (q.length() >= 4 ? 1.4 : 1.0);
-            if (target.endsWith("|App")) {
-                String title = target.substring(0, target.length() - 4);
-                appScores.put(title, appScores.getOrDefault(title, 0.0) + weight);
-            }
-        }
-
-        List<String> topApps = topKeys(appScores, 8);
-        List<String> topInApp = topKeys(inAppScores, 6);
-
-        StringBuilder boostMap = new StringBuilder();
-        double maxAppScore = 1.0;
-        for (double v : appScores.values()) {
-            if (v > maxAppScore) maxAppScore = v;
-        }
-        for (Map.Entry<String, Double> e : appScores.entrySet()) {
-            int boost = (int) Math.min(15, Math.round((e.getValue() / maxAppScore) * 15.0));
-            if (boost > 0) {
-                if (boostMap.length() > 0) boostMap.append('\n');
-                boostMap.append(e.getKey()).append('\t').append(boost);
-            }
-        }
-
-        SharedPreferences.Editor ed = prefs.edit()
-                .putString(KEY_IDLE_INAPP_RECS, String.join("\n", topInApp))
-                .putString(KEY_IDLE_APP_BOOSTS, boostMap.toString())
-                .putLong(KEY_IDLE_LAST_MS, System.currentTimeMillis());
-
-        if (hitsRemoved > 0 || hitsChanged) {
-            ed.putString(KEY_LEARNED_HITS, serializeMap(hits));
-        }
-        if (assocRemoved > 0) {
-            ed.putString(KEY_LEARNED_ASSOC, serializeMap(assoc));
-        }
-        ed.apply();
-
-        // 3. Write compact diagnostic log
         String ts = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date());
+        List<String> topApps = pass.topApps;
         String logLine = String.format(Locale.US,
                 "[%s] (%s/%s) hits:%d->%d (-%d) assoc:%d->%d (-%d) cacheFreed:%dB topApps:%s\n",
                 ts, trigger, bucket,
-                hitsBefore, hits.size(), hitsRemoved,
-                assocBefore, assoc.size(), assocRemoved,
+                hits.size(), pass.hits.size(), pass.hitsRemoved,
+                assoc.size(), pass.assoc.size(), pass.assocRemoved,
                 bytesFreed,
                 topApps.isEmpty() ? "none" : String.join(",", topApps.subList(0, Math.min(3, topApps.size()))));
         appendLog(ctx, logLine);
@@ -262,37 +177,4 @@ public class IdleIndexOptimizerService extends JobService {
         }
     }
 
-    private static List<String> topKeys(Map<String, Double> scores, int limit) {
-        List<Map.Entry<String, Double>> list = new ArrayList<>(scores.entrySet());
-        list.sort((a, b) -> Double.compare(b.getValue(), a.getValue()));
-        List<String> out = new ArrayList<>();
-        for (int i = 0; i < Math.min(limit, list.size()); i++) {
-            out.add(list.get(i).getKey());
-        }
-        return out;
-    }
-
-    private static Map<String, Integer> parseMap(String raw) {
-        Map<String, Integer> map = new HashMap<>();
-        if (raw == null || raw.isEmpty()) return map;
-        for (String line : raw.split("\n")) {
-            int tab = line.lastIndexOf('\t');
-            if (tab > 0 && tab < line.length() - 1) {
-                try {
-                    map.put(line.substring(0, tab), Integer.parseInt(line.substring(tab + 1)));
-                } catch (NumberFormatException ignored) {
-                }
-            }
-        }
-        return map;
-    }
-
-    private static String serializeMap(Map<String, Integer> map) {
-        StringBuilder sb = new StringBuilder();
-        for (Map.Entry<String, Integer> e : map.entrySet()) {
-            if (sb.length() > 0) sb.append('\n');
-            sb.append(e.getKey()).append('\t').append(e.getValue());
-        }
-        return sb.toString();
-    }
 }

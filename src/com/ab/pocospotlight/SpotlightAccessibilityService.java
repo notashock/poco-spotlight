@@ -11,31 +11,25 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 public class SpotlightAccessibilityService extends AccessibilityService {
 
     private static final String PREFS_NAME = "spotlight_prefs";
-    private static final String KEY_PAYZAPP_GUARD = "payzapp_pixelboard_guard";
     private static final String KEY_SAVED_DEFAULT_IME = "saved_default_ime";
     private static final String KEY_GUARD_SWAPPED = "guard_swapped_active";
 
-    private static final String PAYZAPP_PKG = "com.hdfcbank.payzapp";
-    private static final String PIXELBOARD_PKG_PREFIX = "com.akshaykadam.pixelboard/";
-    private static final String FALLBACK_GBOARD_IME =
-            "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
-
     private static volatile SpotlightAccessibilityService sInstance = null;
-    private static volatile boolean sGuardEnabled = false;
     private static volatile boolean sTrackRecents = false;
     private static volatile String sCurrentForegroundPkg = null;
-    private boolean isPayZappActive = false;
 
     public static String getCurrentForegroundPkg() {
         return sCurrentForegroundPkg;
+    }
+
+    static void noteForeground(String pkg) {
+        if (pkg != null) sCurrentForegroundPkg = pkg;
     }
     private String lastTrackedPkg = null;
     private final Map<String, String[]> appMetaCache = new HashMap<>();
@@ -59,24 +53,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
                 : android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
     }
 
-    public static boolean isPayZappGuardEnabled(Context ctx) {
-        return ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_PAYZAPP_GUARD, false);
-    }
-
-    public static boolean togglePayZappGuard(Context ctx) {
-        boolean next = !isPayZappGuardEnabled(ctx);
-        ctx.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_PAYZAPP_GUARD, next)
-                .apply();
-        sGuardEnabled = next;
-        SpotlightAccessibilityService svc = sInstance;
-        if (!next && svc != null) {
-            svc.restorePixelboardIfNeeded();
-        }
-        return next;
-    }
-
     public static boolean hasWriteSecureSettings(Context ctx) {
         return ctx.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
                 == PackageManager.PERMISSION_GRANTED;
@@ -86,14 +62,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         SpotlightAccessibilityService svc = sInstance;
         if (svc != null && Build.VERSION.SDK_INT >= 28) {
             return svc.performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT);
-        }
-        return false;
-    }
-
-    public static boolean toggleSplitScreen() {
-        SpotlightAccessibilityService svc = sInstance;
-        if (svc != null) {
-            return svc.performGlobalAction(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN);
         }
         return false;
     }
@@ -116,14 +84,133 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         return svc != null && svc.performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS);
     }
 
+    // ---------------------------------------------------------------- phone restart (AppHealth)
+
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private android.os.PowerManager.WakeLock restartWake;
+    private String restartTapped;
+
+    /** Restarts the phone through the power menu (apps can't call reboot). Each step goes to the restart log. */
+    static void restartPhone() {
+        SpotlightAccessibilityService svc = sInstance;
+        if (svc != null) svc.main.post(svc::beginRestart);
+    }
+
+    @SuppressWarnings("deprecation") // the only way to wake the screen from the background
+    private void beginRestart() {
+        android.os.PowerManager pm = getSystemService(android.os.PowerManager.class);
+        restartWake = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "spotlight:restart");
+        restartWake.acquire(20_000L);
+        restartTapped = null;
+        main.postDelayed(() -> {
+            boolean ok = performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
+            AppHealth.note(ok ? "Power menu opened" : "Power menu did not open");
+            if (ok) main.postDelayed(() -> tapRestart(1), 1200L);
+            else endRestart();
+        }, 700L);
+    }
+
+    // First tap selects Restart; HyperOS-style menus then ask for a second tap on the same button.
+    private void tapRestart(int attempt) {
+        android.view.accessibility.AccessibilityNodeInfo node = findRestartButton();
+        if (node == null) {
+            if (restartTapped != null) { // menu gone after our tap: the phone is going down
+                AppHealth.note("Power menu closed after tapping " + restartTapped);
+                endRestart();
+            } else if (attempt < 3) {
+                main.postDelayed(() -> tapRestart(attempt + 1), 900L);
+            } else {
+                AppHealth.note("No Restart button in the power menu, gave up");
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                endRestart();
+            }
+            return;
+        }
+        CharSequence label = node.getText() != null ? node.getText() : node.getContentDescription();
+        android.view.accessibility.AccessibilityNodeInfo off = findNode(java.util.regex.Pattern.compile("(?i)\\s*(power off|shut ?down)\\s*"));
+        if (off != null && restartTapped == null) { // HyperOS: a vertical slider, drag its middle knob onto Reboot
+            slideToRestart(off, node, String.valueOf(label));
+            return;
+        }
+        boolean clicked = clickSelfOrParent(node);
+        AppHealth.note("Tapped " + label + (clicked ? "" : " (tap failed)"));
+        if (restartTapped == null && clicked) {
+            restartTapped = String.valueOf(label);
+            main.postDelayed(() -> tapRestart(1), 1000L);
+        } else {
+            endRestart();
+        }
+    }
+
+    private void slideToRestart(android.view.accessibility.AccessibilityNodeInfo off,
+                                android.view.accessibility.AccessibilityNodeInfo reboot, String label) {
+        android.graphics.Rect a = new android.graphics.Rect();
+        android.graphics.Rect b = new android.graphics.Rect();
+        off.getBoundsInScreen(a);
+        reboot.getBoundsInScreen(b);
+        // The knob rests halfway between the two labels; dragging it to the Reboot label confirms.
+        float x = b.exactCenterX();
+        float fromY = (a.exactCenterY() + b.exactCenterY()) / 2f;
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, fromY);
+        path.lineTo(x, b.exactCenterY());
+        android.accessibilityservice.GestureDescription g = new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 700))
+                .build();
+        restartTapped = label;
+        boolean sent = dispatchGesture(g, null, null);
+        AppHealth.note("Slid the power menu knob to " + label + (sent ? "" : " (gesture refused)"));
+        main.postDelayed(() -> {
+            if (findRestartButton() != null) { // still showing: the slide didn't take
+                AppHealth.note("Power menu still open after the slide, gave up");
+                performGlobalAction(GLOBAL_ACTION_BACK);
+            }
+            endRestart();
+        }, 3000L);
+    }
+
+    private android.view.accessibility.AccessibilityNodeInfo findRestartButton() {
+        return findNode(java.util.regex.Pattern.compile("(?i)\\s*(restart|reboot)\\s*"));
+    }
+
+    private android.view.accessibility.AccessibilityNodeInfo findNode(java.util.regex.Pattern want) {
+        for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+            android.view.accessibility.AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || root.getPackageName() == null || getPackageName().contentEquals(root.getPackageName())) continue;
+            java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo> q = new java.util.ArrayDeque<>();
+            q.add(root);
+            while (!q.isEmpty()) {
+                android.view.accessibility.AccessibilityNodeInfo n = q.poll();
+                CharSequence t = n.getText() != null ? n.getText() : n.getContentDescription();
+                if (t != null && want.matcher(t).matches() && n.isVisibleToUser()) return n;
+                for (int i = 0; i < n.getChildCount(); i++) {
+                    android.view.accessibility.AccessibilityNodeInfo c = n.getChild(i);
+                    if (c != null) q.add(c);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean clickSelfOrParent(android.view.accessibility.AccessibilityNodeInfo n) {
+        for (int up = 0; n != null && up < 4; up++, n = n.getParent()) {
+            if (n.isClickable()) return n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return false;
+    }
+
+    private void endRestart() {
+        if (restartWake != null && restartWake.isHeld()) restartWake.release();
+        restartWake = null;
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
-        sGuardEnabled = isPayZappGuardEnabled(this);
-        android.util.Log.i("SpotlightGuard", "connected guard=" + sGuardEnabled + " perm=" + hasWriteSecureSettings(this));
         sTrackRecents = QuickballService.isEnabled(this);
-        restorePixelboardIfNeeded();
+        restorePixelboardIfNeeded(); // the removed PayZapp guard may have left the keyboard swapped
         if (QuickballService.isEnabled(this)) {
             stopService(new Intent(this, QuickballService.class));
             QuickballService.syncIfEnabled(this);
@@ -132,7 +219,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
 
     @Override
     public boolean onUnbind(Intent intent) {
-        restorePixelboardIfNeeded();
         sInstance = null;
         return super.onUnbind(intent);
     }
@@ -157,26 +243,17 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         // WINDOW_STATE_CHANGED; only a real Activity window means the user switched apps.
         boolean isAppSwitch = isActivityWindow(pkg, event.getClassName());
 
-        if (sGuardEnabled) {
-            if (PAYZAPP_PKG.equals(pkg)) {
-                guardHandler.removeCallbacks(restoreAfterPayZapp); // back in PayZapp: cancel a pending restore
-                // Any PayZapp window counts: its screens may not report an Activity class.
-                if (!isPayZappActive) {
-                    isPayZappActive = true;
-                    disablePixelboardTemporarily();
-                }
-            } else if (isPayZappActive && isAppSwitch && !isPaymentHelper(pkg)) {
-                // Only a real switch to another app restores; a popup over PayZapp must not. Waits a moment
-                // so a screen that hands straight back to PayZapp doesn't flip the keyboard mid-payment.
-                android.util.Log.i("SpotlightGuard", "leave via " + pkg + "/" + event.getClassName());
-                guardHandler.removeCallbacks(restoreAfterPayZapp);
-                guardHandler.postDelayed(restoreAfterPayZapp, 1500);
+        if (!isAppSwitch) {
+            // Returning to an app that is already open often reports its root view, not an Activity.
+            if ("android.widget.FrameLayout".contentEquals(event.getClassName() == null ? "" : event.getClassName())
+                    && isLaunchable(pkg)) {
+                sCurrentForegroundPkg = pkg;
             }
+            return;
         }
-        if (!isAppSwitch) return;
 
+        sCurrentForegroundPkg = pkg; // the launcher too: on home, every recent app is a valid switch target
         if (!"com.mi.android.globallauncher".equals(pkg)) {
-            sCurrentForegroundPkg = pkg;
             if (!pkg.equals(lastTimeOfDayPkg)) {
                 lastTimeOfDayPkg = pkg;
                 recordTimeOfDay(pkg);
@@ -190,55 +267,9 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         }
     }
 
-    // Only the default keyboard is swapped: since targetSdk 34, ENABLED_INPUT_METHODS can't be read,
-    // and the default alone decides which keyboard PayZapp gets.
-    private final android.os.Handler guardHandler = new android.os.Handler(android.os.Looper.getMainLooper());
-    private final Runnable restoreAfterPayZapp = () -> {
-        isPayZappActive = false;
-        restorePixelboardIfNeeded();
-    };
-
-    // Screens PayZapp opens on top of itself (app lock, biometrics, permissions, Google sign-in).
-    private static boolean isPaymentHelper(String pkg) {
-        return pkg.equals("com.miui.securitycenter") || pkg.equals("com.google.android.gms")
-                || pkg.contains("permissioncontroller") || pkg.contains("packageinstaller")
-                || pkg.equals("com.android.settings") || pkg.startsWith("com.hdfcbank");
-    }
-
-    private void disablePixelboardTemporarily() {
-        if (!hasWriteSecureSettings(this)) return;
-        try {
-            ContentResolver cr = getContentResolver();
-            String currentDefault = Settings.Secure.getString(cr, Settings.Secure.DEFAULT_INPUT_METHOD);
-            if (currentDefault == null || !currentDefault.startsWith(PIXELBOARD_PKG_PREFIX)) return;
-
-            String fallbackIme = null;
-            android.view.inputmethod.InputMethodManager imm = getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if (imm != null) {
-                for (android.view.inputmethod.InputMethodInfo info : imm.getEnabledInputMethodList()) {
-                    String id = info.getId();
-                    if (id.startsWith(PIXELBOARD_PKG_PREFIX)) continue;
-                    if (id.contains("inputmethod.latin")) { fallbackIme = id; break; } // Gboard first
-                    if (fallbackIme == null && !id.contains("Voice") && !id.contains("autofill")) fallbackIme = id;
-                }
-            }
-            if (fallbackIme == null) fallbackIme = FALLBACK_GBOARD_IME;
-
-            getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
-                    .putString(KEY_SAVED_DEFAULT_IME, currentDefault)
-                    .putBoolean(KEY_GUARD_SWAPPED, true)
-                    .apply();
-            android.util.Log.i("SpotlightGuard", "swap " + currentDefault + " -> " + fallbackIme);
-            Settings.Secure.putString(cr, Settings.Secure.DEFAULT_INPUT_METHOD, fallbackIme);
-        } catch (Exception e) {
-            android.util.Log.w("SpotlightGuard", "swap failed", e);
-        }
-    }
-
     private void restorePixelboardIfNeeded() {
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         if (!prefs.getBoolean(KEY_GUARD_SWAPPED, false)) return;
-        isPayZappActive = false;
         if (!hasWriteSecureSettings(this)) return;
         android.util.Log.i("SpotlightGuard", "restore");
         try {
@@ -253,6 +284,17 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     }
 
     private final Map<String, Boolean> activityWindowCache = new HashMap<>();
+
+    private final Map<String, Boolean> launchableCache = new HashMap<>();
+
+    private boolean isLaunchable(String pkg) {
+        Boolean b = launchableCache.get(pkg);
+        if (b == null) {
+            b = getPackageManager().getLaunchIntentForPackage(pkg) != null;
+            launchableCache.put(pkg, b);
+        }
+        return b;
+    }
 
     private boolean isActivityWindow(String pkg, CharSequence cls) {
         if (cls == null) return false;
@@ -279,7 +321,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             timeOfDayUsage = TimeOfDayUsage.parse(prefs.getString(TimeOfDayUsage.PREF_KEY, ""));
         }
         int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        TimeOfDayUsage.record(timeOfDayUsage, hour, pkg);
+        TimeOfDayUsage.record(timeOfDayUsage, java.time.LocalDate.now().toEpochDay(), hour, pkg);
         prefs.edit().putString(TimeOfDayUsage.PREF_KEY, TimeOfDayUsage.serialize(timeOfDayUsage)).apply();
         TimeAppsWidgetProvider.refresh(this);
     }
@@ -302,25 +344,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             }
         }
 
-        String newRow = meta[0] + "\tApplication\tApp\t" + pkg + "\t\t\t" + meta[1];
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        String raw = prefs.getString("recent_items", "");
-        List<String> lines = new ArrayList<>();
-        lines.add(newRow);
-        if (raw != null && !raw.isEmpty()) {
-            for (String line : raw.split("\n")) {
-                if (line.isEmpty()) continue;
-                String[] parts = line.split("\t", -1);
-                if (parts.length >= 7) {
-                    boolean sameApp = pkg.equals(parts[3])
-                            && ("App".equals(parts[2]) || "Suggested".equals(parts[2]));
-                    if (sameApp) continue;
-                }
-                lines.add(line);
-                if (lines.size() >= 15) break;
-            }
-        }
-        prefs.edit().putString("recent_items", String.join("\n", lines)).apply();
+        SearchMemory.recordRecent(this, RecentItems.app(meta[0], pkg, meta[1]));
     }
 
     @Override

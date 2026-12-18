@@ -8,6 +8,12 @@
         <item name="android:backgroundDimAmount">0.72</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
-        <item name="android:colorAccent">#E8DDD3</item>
+        <item name="android:colorAccent">@color/sp_text_soft</item>
+    </style>
+    <style name="WellbeingTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/sp_bg</item>
+        <item name="android:colorAccent">@color/sp_accent</item>
+        <item name="android:colorControlHighlight">@color/sp_fg_22</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
     </style>
 </resources>

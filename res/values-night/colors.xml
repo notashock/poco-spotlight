@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark theme palette; the other mode lives in values/colors.xml -->
+<resources>
+    <color name="sp_accent">#E5A96D</color>
+    <color name="sp_art">#332A1F18</color>
+    <color name="sp_bg">#241711</color>
+    <color name="sp_bg_e6">#E6241711</color>
+    <color name="sp_chip">#22FFFFFF</color>
+    <color name="sp_fg_22">#22E8DDD3</color>
+    <color name="sp_fg_38">#38E8DDD3</color>
+    <color name="sp_fg_3c">#3CE8DDD3</color>
+    <color name="sp_fg_55">#55E8DDD3</color>
+    <color name="sp_hint">#88CBBBA8</color>
+    <color name="sp_pill">#4D1E120C</color>
+    <color name="sp_text">#F5EDE4</color>
+    <color name="sp_text_alt">#F2EAE1</color>
+    <color name="sp_text_secondary">#CBBBA8</color>
+    <color name="sp_text_soft">#E8DDD3</color>
+    <color name="sp_text_tertiary">#B8A693</color>
+    <!-- Digital Wellbeing dashboard -->
+    <color name="wb_card">#2F2119</color>
+    <color name="wb_track">#22E8DDD3</color>
+    <color name="wb_tonal">#2EE5A96D</color>
+    <color name="wb_on_accent">#241711</color>
+    <color name="wb_c1">#E5A96D</color>
+    <color name="wb_c2">#6CC4BC</color>
+    <color name="wb_c3">#8DAAE6</color>
+    <color name="wb_c4">#D394C6</color>
+    <color name="wb_c5">#B5C46E</color>
+    <color name="wb_other">#6E5F53</color>
+</resources>

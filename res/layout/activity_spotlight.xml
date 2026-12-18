@@ -58,7 +58,7 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:text="Not found on device"
-                    android:textColor="#F5EDE4"
+                    android:textColor="@color/sp_text"
                     android:textSize="15sp" />
 
                 <TextView
@@ -68,7 +68,7 @@
                     android:layout_marginTop="2dp"
                     android:fontFamily="sans-serif"
                     android:text="Tap to search Google"
-                    android:textColor="#CBBBA8"
+                    android:textColor="@color/sp_text_secondary"
                     android:textSize="13sp" />
             </LinearLayout>
 
@@ -77,7 +77,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-black"
                 android:text="Google →"
-                android:textColor="#F2EAE1"
+                android:textColor="@color/sp_text_alt"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
@@ -89,7 +89,7 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
             android:background="@drawable/bg_card_espresso"
-            android:divider="#22E8DDD3"
+            android:divider="@color/sp_fg_22"
             android:dividerHeight="1dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
@@ -113,7 +113,7 @@
             android:paddingEnd="16dp"
             android:paddingBottom="10dp"
             android:text="Tap to allow Contacts permission to search contacts"
-            android:textColor="#CBBBA8"
+            android:textColor="@color/sp_text_secondary"
             android:textSize="12sp"
             android:visibility="gone" />
 
@@ -129,7 +129,23 @@
             android:paddingEnd="16dp"
             android:paddingBottom="10dp"
             android:text="Tap to allow All Files access to search storage files"
-            android:textColor="#CBBBA8"
+            android:textColor="@color/sp_text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/usage_perm_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/bg_card_espresso"
+            android:fontFamily="sans-serif"
+            android:paddingStart="16dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp"
+            android:text="Tap to allow Usage access for app suggestions based on your past use (stays on this phone). Long-press to hide."
+            android:textColor="@color/sp_text_secondary"
             android:textSize="12sp"
             android:visibility="gone" />
 
@@ -179,7 +195,7 @@
                         android:fontFamily="sans-serif-medium"
                         android:maxLines="1"
                         android:text="Nothing playing"
-                        android:textColor="#F5EDE4"
+                        android:textColor="@color/sp_text"
                         android:textSize="15sp" />
 
                     <TextView
@@ -189,7 +205,7 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:textColor="#B8A693"
+                        android:textColor="@color/sp_text_tertiary"
                         android:textSize="12sp" />
                 </LinearLayout>
 
@@ -212,7 +228,7 @@
                     android:contentDescription="Play or pause"
                     android:padding="10dp"
                     android:src="@drawable/ic_media_play"
-                    android:tint="#241711" />
+                    android:tint="@color/sp_bg" />
 
                 <ImageView
                     android:id="@+id/btn_media_next"
@@ -246,9 +262,9 @@
                     android:layout_width="0dp"
                     android:layout_height="32dp"
                     android:layout_weight="1"
-                    android:progressBackgroundTint="#55E8DDD3"
-                    android:progressTint="#F5EDE4"
-                    android:thumbTint="#F5EDE4" />
+                    android:progressBackgroundTint="@color/sp_fg_55"
+                    android:progressTint="@color/sp_text"
+                    android:thumbTint="@color/sp_text" />
 
                 <TextView
                     android:id="@+id/media_volume_pct"
@@ -257,7 +273,7 @@
                     android:fontFamily="sans-serif-medium"
                     android:gravity="end"
                     android:text="50%"
-                    android:textColor="#B8A693"
+                    android:textColor="@color/sp_text_tertiary"
                     android:textSize="11sp" />
             </LinearLayout>
         </LinearLayout>
@@ -292,8 +308,8 @@
                 android:inputType="text"
                 android:maxLines="1"
                 android:singleLine="true"
-                android:textColor="#F5EDE4"
-                android:textColorHint="#88CBBBA8"
+                android:textColor="@color/sp_text"
+                android:textColorHint="@color/sp_hint"
                 android:textSize="16sp" />
 
             <TextView
@@ -302,7 +318,7 @@
                 android:layout_height="28dp"
                 android:gravity="center"
                 android:text="✕"
-                android:textColor="#CBBBA8"
+                android:textColor="@color/sp_text_secondary"
                 android:textSize="14sp"
                 android:visibility="gone" />
 
@@ -323,7 +339,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:padding="6dp"
                 android:text="Cancel"
-                android:textColor="#E8DDD3"
+                android:textColor="@color/sp_text_soft"
                 android:textSize="14sp" />
         </LinearLayout>
     </LinearLayout>

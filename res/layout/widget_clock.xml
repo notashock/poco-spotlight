@@ -50,6 +50,7 @@
 
     <!-- Right: Greeting + Clean Date + Subtle Search Chip -->
     <LinearLayout
+        android:id="@+id/clock_info"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="12dp"
@@ -102,6 +103,74 @@
                 android:textColor="#9CE8DDD3"
                 android:textSize="11sp" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- Shown instead of the greeting while music plays (ClockWidgetProvider.refresh) -->
+    <LinearLayout
+        android:id="@+id/clock_media"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/clock_media_text"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/clock_media_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#F5EDE4"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/clock_media_artist"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:includeFontPadding="false"
+                android:maxLines="1"
+                android:textColor="#CBBBA8"
+                android:textSize="11sp" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/clock_media_prev"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:contentDescription="Previous track"
+            android:padding="7dp"
+            android:src="@drawable/ic_media_prev"
+            android:tint="#F5EDE4" />
+        <ImageView
+            android:id="@+id/clock_media_play"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:contentDescription="Play or pause"
+            android:padding="7dp"
+            android:src="@drawable/ic_media_pause"
+            android:tint="#F5EDE4" />
+        <ImageView
+            android:id="@+id/clock_media_next"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:contentDescription="Next track"
+            android:padding="7dp"
+            android:src="@drawable/ic_media_next"
+            android:tint="#F5EDE4" />
     </LinearLayout>
 
     <!-- Mic Button: Tapping launches Spotlight directly in Voice Search -->

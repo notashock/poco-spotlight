@@ -1,6 +1,5 @@
 package com.ab.pocospotlight;
 
-import android.animation.ValueAnimator;
 import android.app.KeyguardManager;
 import android.app.Service;
 import android.content.Context;
@@ -9,7 +8,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -40,7 +38,6 @@ public class QuickballService extends Service {
     private static final String KEY_QB_RIGHT = "quickball_right";
     private static final String KEY_QB_Y = "quickball_y";
     private static final String KEY_QB_Y_FRAC = "quickball_y_frac";
-    private static final String KEY_RECENT_ITEMS = "recent_items";
 
     private static final long IDLE_COLLAPSE_MS = 2800L;
     private static final long LONG_PRESS_MS = 300L;
@@ -243,7 +240,7 @@ public class QuickballService extends Service {
         touchContainer.addView(ballView, bLp);
 
         lp = new WindowManager.LayoutParams(
-                containerW,
+                arcW, // collapsed: only the visible arc takes touches (see setWindowWidth)
                 containerH,
                 SpotlightAccessibilityService.getOverlayWindowType(),
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -259,6 +256,7 @@ public class QuickballService extends Service {
         lp.gravity = Gravity.TOP | (isOnRight ? Gravity.END : Gravity.START);
         lp.x = 0;
         lp.y = savedY;
+        disableMoveAnimation(lp);
 
         setupTouchBehavior();
 
@@ -342,7 +340,12 @@ public class QuickballService extends Service {
                             launchRecentUri(chosenUri, radialBubbles.get(chosen));
                         }
                         closeRadialArc(null);
-                        scheduleCollapse();
+                        // One closing motion: the ball folds into the edge arc with the bubbles,
+                        // instead of springing back to a circle and collapsing again 2.8 s later.
+                        handler.removeCallbacks(collapseToArcRunnable);
+                        ballView.animate().cancel();
+                        ballView.setRotation(0f);
+                        morphToArc(true);
                         return true;
                     }
                     if (!moved && event.getAction() == MotionEvent.ACTION_UP) {
@@ -382,6 +385,7 @@ public class QuickballService extends Service {
         Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
         launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
         launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
+        launch.putExtra(SpotlightActivity.EXTRA_DEFER_KEYBOARD, true);
         // Ball centre on screen, so search can grow out of it. Skipped in landscape: the activity opens
         // in portrait, where these coordinates would point somewhere else.
         if (ballView != null && ballView.isAttachedToWindow() && !isLandscape(this)) {
@@ -403,8 +407,32 @@ public class QuickballService extends Service {
         ballView.animate().scaleX(1.18f).scaleY(1.18f).setDuration(150).start();
     }
 
+    // Resizing the window moves its left edge, and the system animates that move: the arc jumped
+    // left and slid back after every collapse. PRIVATE_FLAG_NO_MOVE_ANIMATION (hidden) turns that off.
+    private static void disableMoveAnimation(WindowManager.LayoutParams p) {
+        try {
+            java.lang.reflect.Field f = WindowManager.LayoutParams.class.getField("privateFlags");
+            f.setInt(p, f.getInt(p) | 0x00000040);
+        } catch (Throwable t) {
+            DebugLog.e("quickball", "no-move-animation flag unavailable", t);
+        }
+    }
+
+    // Collapsed, the window is only as wide as the visible arc: the empty rest must not take taps meant for the app below.
+    private void setWindowWidth(int w) {
+        if (lp == null || lp.width == w) return;
+        lp.width = w;
+        if (touchContainer != null && touchContainer.isAttachedToWindow()) {
+            try {
+                wm.updateViewLayout(touchContainer, lp);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private void applyArcVisualsImmediate() {
         isExpandedIcon = false;
+        setWindowWidth(arcW);
         arcView.setAlpha(0.82f);
         arcView.setScaleX(1f);
         arcView.setScaleY(1f);
@@ -430,6 +458,7 @@ public class QuickballService extends Service {
     private void morphToBall() {
         if (isExpandedIcon) return;
         isExpandedIcon = true;
+        setWindowWidth(containerW);
         arcView.animate()
                 .alpha(0f)
                 .scaleX(0.6f)
@@ -470,6 +499,9 @@ public class QuickballService extends Service {
                 .translationX(0f)
                 .setDuration(200)
                 .setInterpolator(new DecelerateInterpolator())
+                .withEndAction(() -> {
+                    if (!isExpandedIcon) setWindowWidth(arcW);
+                })
                 .start();
     }
 
@@ -775,20 +807,11 @@ public class QuickballService extends Service {
 
     private List<String[]> loadTop5Recents() {
         List<String[]> out = new ArrayList<>();
-        String raw = prefs.getString(KEY_RECENT_ITEMS, "");
-        if (raw == null || raw.isEmpty()) return out;
         String currentFg = SpotlightAccessibilityService.getCurrentForegroundPkg();
-        for (String line : raw.split("\n")) {
-            if (line.isEmpty()) continue;
-            String[] parts = line.split("\t", -1);
-            if (parts.length >= 7 && !parts[6].isEmpty()) {
-                boolean isApp = "App".equals(parts[2]) || "Suggested".equals(parts[2]);
-                if (!isApp) continue;
-                boolean isCurrentApp = currentFg != null && currentFg.equals(parts[3]);
-                if (isCurrentApp) continue;
-                out.add(new String[]{parts[0], parts[2], parts[3], parts[6]});
-                if (out.size() >= 5) break;
-            }
+        for (RecentItems.Entry r : RecentItems.decode(prefs.getString(RecentItems.PREF_KEY, ""))) {
+            if (r.intentUri.isEmpty() || !r.isApp() || r.appPackage.equals(currentFg)) continue;
+            out.add(new String[]{r.title, r.badge, r.appPackage, r.intentUri});
+            if (out.size() >= 5) break;
         }
         return out;
     }
@@ -805,6 +828,9 @@ public class QuickballService extends Service {
             }
             Intent i = Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // Known now, before the window event arrives: a quick second swipe must not offer this app again.
+            SpotlightAccessibilityService.noteForeground(
+                    i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage());
             // The app grows out of its bubble, which also reads faster than the default window animation.
             android.os.Bundle opts = (from != null && from.isAttachedToWindow())
                     ? android.app.ActivityOptions.makeScaleUpAnimation(from, 0, 0, from.getWidth(), from.getHeight()).toBundle()
