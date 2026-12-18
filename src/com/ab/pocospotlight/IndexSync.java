@@ -319,7 +319,7 @@ final class IndexSync {
                 if (added > maxDate) maxDate = added;
                 boolean hidden = name == null || name.isEmpty()
                         || (relPath != null && relPath.toLowerCase(Locale.ROOT).startsWith("android/"))
-                        || SearchRanker.isInsideAndroidFolder(relPath, path);
+                        || DeviceSearch.isInsideAndroidFolder(relPath, path);
                 if (hidden) {
                     deleted.add(id); // renamed to nothing or moved under Android/: drop any saved copy
                     continue;

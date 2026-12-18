@@ -104,5 +104,7 @@ final class SearchItem {
     int iconResId;
     Drawable icon;
     Intent intent;
+    AppEntry searchApp; // "Search in" rows: target app; DeviceSearch.attachIntents builds the intent
+    String searchText;  // "Search in" and web rows: the text to search for
     int score;
 }

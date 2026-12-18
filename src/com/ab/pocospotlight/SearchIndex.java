@@ -228,20 +228,8 @@ final class SearchIndex {
             list.add(new AppEntry(label, pkg, i, false));
         }
 
-        list.sort((a, b) -> Integer.compare(searchablePriority(a.packageName), searchablePriority(b.packageName)));
+        list.sort((a, b) -> Integer.compare(SearchRanker.searchablePriority(a.packageName), SearchRanker.searchablePriority(b.packageName)));
         return list;
-    }
-
-    static int searchablePriority(String pkg) {
-        if (pkg.contains("youtube.music") || pkg.contains("apple.android.music") || pkg.contains("spotify")) return 0;
-        if (pkg.contains("amazon") || pkg.contains("flipkart") || pkg.contains("meesho")
-                || pkg.contains("myntra") || pkg.contains("bigbasket") || pkg.contains("grofers")
-                || pkg.contains("zepto") || pkg.contains("ajio") || pkg.contains("fsn.nds")
-                || pkg.contains("jiomart") || pkg.contains("swiggy") || pkg.contains("zomato")
-                || pkg.contains("tatacliq") || pkg.contains("youtube")) return 1;
-        if (pkg.equals("com.android.vending") || pkg.contains("netflix") || pkg.contains("avod")) return 2;
-        if (pkg.contains("reddit") || pkg.contains("linkedin") || pkg.contains("docs")) return 3;
-        return 10;
     }
 
     private static List<AppEntry> buildAppIndexStatic(Context ctx) {

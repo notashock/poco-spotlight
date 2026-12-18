@@ -958,12 +958,12 @@ public class SpotlightActivity extends Activity {
 
         // Stage 1 (instant, UI thread): commands, then everything held in memory.
         if (q.open) {
-            inMemoryResults.addAll(SearchRanker.apps(q));
+            inMemoryResults.addAll(SearchRanker.apps(q, SearchIndex.snap().apps, SearchMemory.learned()));
             isFetchingIo = false;
             rebuildAndRender(q);
             return;
         }
-        if (SearchRanker.addSlashCommand(rawQuery, inMemoryResults)) {
+        if (SearchRanker.addSlashCommand(rawQuery, SearchIndex.snap(), inMemoryResults)) {
             isFetchingIo = false;
             rebuildAndRender(q);
             return;
@@ -973,7 +973,7 @@ public class SpotlightActivity extends Activity {
         final boolean hasContactsPerm = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
         List<ContactBook.Entry> memContacts = SearchIndex.snap().contacts;
         if (hasContactsPerm && memContacts != null) {
-            contactResults.addAll(SearchRanker.searchContactsInMemory(memContacts, q.text, q.lower, q.variants, 6));
+            contactResults.addAll(DeviceSearch.searchContactsInMemory(memContacts, q.text, q.lower, q.variants, 6));
         }
         final boolean searchContacts = hasContactsPerm && memContacts == null;
         // One letter matches half the storage and the in-memory results already cover it.
@@ -992,7 +992,7 @@ public class SpotlightActivity extends Activity {
             if (searchContacts) {
                 IO_EXECUTOR.execute(() -> {
                     if (seq != querySeq.get()) return;
-                    List<SearchItem> contacts = SearchRanker.queryContacts(this, q.text, q.lower, q.variants, 6);
+                    List<SearchItem> contacts = DeviceSearch.queryContacts(this, q.text, q.lower, q.variants, 6);
                     mainHandler.post(() -> {
                         if (seq != querySeq.get()) return;
                         contactResults.clear();
@@ -1007,7 +1007,7 @@ public class SpotlightActivity extends Activity {
             if (!searchFiles) return;
             IO_EXECUTOR.execute(() -> {
                 if (seq != querySeq.get()) return;
-                List<SearchItem> files = SearchRanker.queryStorageFiles(this, q.text, q.lower, q.variants, 6, cancel);
+                List<SearchItem> files = DeviceSearch.queryStorageFiles(this, q.text, q.lower, q.variants, 6, cancel);
                 mainHandler.post(() -> {
                     if (seq != querySeq.get()) return;
                     fileResults.clear();
@@ -1045,7 +1045,9 @@ public class SpotlightActivity extends Activity {
 
     private void rebuildAndRender(SearchRanker.Query q) {
         displayedResults.clear();
-        displayedResults.addAll(SearchRanker.rank(this, q, inMemoryResults, contactResults, fileResults, isFetchingIo));
+        displayedResults.addAll(SearchRanker.rank(q, inMemoryResults, contactResults, fileResults, isFetchingIo,
+                SearchIndex.snap().searchable, SearchMemory.learned()));
+        DeviceSearch.attachIntents(this, displayedResults);
         if (displayedResults.isEmpty()) {
             resultsList.setVisibility(View.GONE);
             if (isFetchingIo) {
@@ -1431,7 +1433,7 @@ public class SpotlightActivity extends Activity {
         if (query == null || query.isEmpty()) return;
         runAfterUnlock(() -> {
             try {
-                startActivity(SearchRanker.buildGoogleIntent(this, query));
+                startActivity(DeviceSearch.buildGoogleIntent(this, query));
                 finish();
             } catch (Exception ignored) {
             }
