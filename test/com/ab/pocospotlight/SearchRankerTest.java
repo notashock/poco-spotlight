@@ -140,6 +140,10 @@ public class SearchRankerTest {
                 NONE, NONE, searchApps, EMPTY);
         check("recent in-app row not repeated",
                 (int) ranked.stream().filter(i -> i.title.equals("Search in YouTube for \"cats\"")).count(), 1);
+        // An old recent of the named app (weak rank) must not let a less-named app overtake it.
+        ranked = rank("cats on youtube", Arrays.asList(row("Search in YouTube for \"cats\"", "In-App", 900)),
+                NONE, NONE, bothYt, likesMusic);
+        check("old recent doesn't sink the named app", first(ranked, "In-App").searchApp, youtube);
 
         // Past picks with the same words move an app up.
         LearnedRanking likesYouTube = EMPTY;

@@ -210,11 +210,11 @@ final class SearchRanker {
 
         String query = q.text;
         if (!q.open && !q.slash && query.length() >= 2) {
-            Set<String> titles = new HashSet<>();
-            for (SearchItem item : merged) titles.add(item.title.toLowerCase(Locale.ROOT));
-            // A "Search in" row picked before already shows as a recent; don't list it twice.
+            // A "Search in" row picked before also shows as a recent. Keep the fresh row: it is ranked
+            // by the app the user named, while the recent's rank fades as newer recents push it down.
             for (SearchItem item : inAppSuggestions(query, searchable, learned)) {
-                if (titles.add(item.title.toLowerCase(Locale.ROOT))) merged.add(item);
+                merged.removeIf(m -> m.title.equalsIgnoreCase(item.title));
+                merged.add(item);
             }
         }
         if (merged.isEmpty()) return merged;
