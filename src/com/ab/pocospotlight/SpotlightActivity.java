@@ -1,6 +1,12 @@
 package com.ab.pocospotlight;
 
-import static com.ab.pocospotlight.SearchMatcher.*;
+import com.ab.pocospotlight.search.*;
+import com.ab.pocospotlight.index.*;
+import com.ab.pocospotlight.usage.*;
+import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.ui.*;
+
+import static com.ab.pocospotlight.search.SearchMatcher.*;
 
 import android.Manifest;
 import android.app.Activity;

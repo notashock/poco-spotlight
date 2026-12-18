@@ -1,5 +1,9 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.search.*;
+import com.ab.pocospotlight.usage.*;
+import com.ab.pocospotlight.health.*;
+
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
 import android.content.ContentResolver;
@@ -28,7 +32,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         return sCurrentForegroundPkg;
     }
 
-    static void noteForeground(String pkg) {
+    public static void noteForeground(String pkg) {
         if (pkg != null) sCurrentForegroundPkg = pkg;
     }
     private final Map<String, String[]> appMetaCache = new HashMap<>();
@@ -90,7 +94,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     private String restartTapped;
 
     /** Restarts the phone through the power menu (apps can't call reboot). Each step goes to the restart log. */
-    static void restartPhone() {
+    public static void restartPhone() {
         SpotlightAccessibilityService svc = sInstance;
         if (svc != null) svc.main.post(svc::beginRestart);
     }

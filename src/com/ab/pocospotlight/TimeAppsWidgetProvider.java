@@ -1,5 +1,8 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.usage.*;
+import com.ab.pocospotlight.health.*;
+
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -44,7 +47,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
     }
 
     /** Pushes new rows only when the app list or a widget's size class changed, so app switches stay cheap. */
-    static void refresh(Context ctx) {
+    public static void refresh(Context ctx) {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
         int[] ids = awm.getAppWidgetIds(new ComponentName(ctx, TimeAppsWidgetProvider.class));
         if (ids == null || ids.length == 0) return;

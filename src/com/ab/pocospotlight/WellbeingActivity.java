@@ -1,5 +1,9 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.index.*;
+import com.ab.pocospotlight.usage.*;
+import com.ab.pocospotlight.health.*;
+
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
@@ -82,7 +86,7 @@ public class WellbeingActivity extends Activity {
     private int cBg, cCard, cText, cText2, cText3, cAccent, cOnAccent, cTrack, cTonal, cRipple, cOther;
     private int[] palette;
 
-    static final String EXTRA_TAB = "tab";
+    public static final String EXTRA_TAB = "tab";
     private int tab;
     private int infoSeq;
     private ScrollView scroll;

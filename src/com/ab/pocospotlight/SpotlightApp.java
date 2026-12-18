@@ -1,5 +1,9 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.index.*;
+import com.ab.pocospotlight.usage.*;
+import com.ab.pocospotlight.health.*;
+
 import android.app.Application;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -63,7 +67,7 @@ public class SpotlightApp extends Application {
     }
 
     /** Diffs launchable apps against the saved snapshot and appends Installed/Removed lines to the history. */
-    static synchronized void recordAppChanges(Context ctx) {
+    public static synchronized void recordAppChanges(Context ctx) {
         try {
             PackageManager pm = ctx.getPackageManager();
             Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);

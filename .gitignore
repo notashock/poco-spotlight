@@ -3,3 +3,4 @@
 *.idsig
 *.keystore
 .DS_Store
+graphify-out/

@@ -1,5 +1,7 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.health.*;
+
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -28,7 +30,7 @@ import java.util.List;
  */
 public class ClockWidgetProvider extends AppWidgetProvider {
 
-    static final String ACTION_MEDIA = "com.ab.pocospotlight.CLOCK_MEDIA";
+    public static final String ACTION_MEDIA = "com.ab.pocospotlight.CLOCK_MEDIA";
     private static final String EXTRA_KEY = "media_key";
     private static final int KEY_PREV = 1, KEY_TOGGLE = 2, KEY_NEXT = 3;
     // shortcut: a paused player stays on the widget until the next refresh after this; add an alarm if it lingers.
@@ -62,7 +64,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     }
 
     /** Rebuilds every clock widget; skipped when nothing visible changed. */
-    static void refresh(Context ctx) {
+    public static void refresh(Context ctx) {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
         int[] ids = awm.getAppWidgetIds(new ComponentName(ctx, ClockWidgetProvider.class));
         if (ids == null || ids.length == 0) return;
@@ -114,7 +116,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     }
 
     /** The playing session, else the most recent one; null without Notification access. */
-    static MediaController activeController(Context ctx) {
+    public static MediaController activeController(Context ctx) {
         try {
             MediaSessionManager msm = ctx.getSystemService(MediaSessionManager.class);
             if (msm == null) return null;
@@ -172,7 +174,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     }
 
     /** For the debug log: access, sessions and what the widget last showed. */
-    static String status(Context ctx) {
+    public static String status(Context ctx) {
         StringBuilder sb = new StringBuilder();
         sb.append("clock widgets ").append(AppWidgetManager.getInstance(ctx)
                 .getAppWidgetIds(new ComponentName(ctx, ClockWidgetProvider.class)).length);
