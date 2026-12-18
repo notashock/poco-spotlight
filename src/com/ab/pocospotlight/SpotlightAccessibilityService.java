@@ -31,7 +31,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     static void noteForeground(String pkg) {
         if (pkg != null) sCurrentForegroundPkg = pkg;
     }
-    private String lastTrackedPkg = null;
     private final Map<String, String[]> appMetaCache = new HashMap<>();
 
     public static void setQuickballTracking(boolean enabled) {
@@ -228,43 +227,24 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         if (event == null) return; // always on: time-of-day tracking needs every app switch
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkgCs = event.getPackageName();
-        if (pkgCs == null) return;
-        String pkg = pkgCs.toString();
+        CharSequence cls = event.getClassName();
+        ForegroundTracker.Result r = tracker().onWindow(pkgCs != null ? pkgCs.toString() : null,
+                cls != null ? cls.toString() : null, sTrackRecents);
+        if (r.foreground != null) sCurrentForegroundPkg = r.foreground;
+        if (r.timeOfDayApp != null) recordTimeOfDay(r.timeOfDayApp);
+        if (r.recentApp != null) recordForegroundAppSwitch(r.recentApp);
+    }
 
-        // Ignore transient IME/system/overlay windows so switching keyboards doesn't flicker state
-        if ("com.google.android.inputmethod.latin".equals(pkg)
-                || "com.akshaykadam.pixelboard".equals(pkg)
-                || "com.android.systemui".equals(pkg)
-                || "android".equals(pkg)
-                || getPackageName().equals(pkg)) {
-            return;
-        }
-        // Dialogs/popups/toasts from other packages (Play services, permission prompts) also fire
-        // WINDOW_STATE_CHANGED; only a real Activity window means the user switched apps.
-        boolean isAppSwitch = isActivityWindow(pkg, event.getClassName());
+    private ForegroundTracker tracker;
 
-        if (!isAppSwitch) {
-            // Returning to an app that is already open often reports its root view, not an Activity.
-            if ("android.widget.FrameLayout".contentEquals(event.getClassName() == null ? "" : event.getClassName())
-                    && isLaunchable(pkg)) {
-                sCurrentForegroundPkg = pkg;
-            }
-            return;
+    private ForegroundTracker tracker() {
+        if (tracker == null) {
+            tracker = new ForegroundTracker(getPackageName(), "com.mi.android.globallauncher", new ForegroundTracker.Lookup() {
+                @Override public boolean isActivity(String pkg, String cls) { return isActivityWindow(pkg, cls); }
+                @Override public boolean isLaunchable(String pkg) { return SpotlightAccessibilityService.this.isLaunchable(pkg); }
+            });
         }
-
-        sCurrentForegroundPkg = pkg; // the launcher too: on home, every recent app is a valid switch target
-        if (!"com.mi.android.globallauncher".equals(pkg)) {
-            if (!pkg.equals(lastTimeOfDayPkg)) {
-                lastTimeOfDayPkg = pkg;
-                recordTimeOfDay(pkg);
-            }
-        } else {
-            lastTimeOfDayPkg = null; // home in between: reopening the same app counts again
-        }
-        if (sTrackRecents && !"com.mi.android.globallauncher".equals(pkg) && !pkg.equals(lastTrackedPkg)) {
-            lastTrackedPkg = pkg;
-            recordForegroundAppSwitch(pkg);
-        }
+        return tracker;
     }
 
     private void restorePixelboardIfNeeded() {
@@ -296,13 +276,12 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         return b;
     }
 
-    private boolean isActivityWindow(String pkg, CharSequence cls) {
-        if (cls == null) return false;
+    private boolean isActivityWindow(String pkg, String cls) {
         String key = pkg + "/" + cls;
         Boolean isActivity = activityWindowCache.get(key);
         if (isActivity == null) {
             try {
-                getPackageManager().getActivityInfo(new android.content.ComponentName(pkg, cls.toString()), 0);
+                getPackageManager().getActivityInfo(new android.content.ComponentName(pkg, cls), 0);
                 isActivity = true;
             } catch (PackageManager.NameNotFoundException e) {
                 isActivity = false;
@@ -312,7 +291,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         return isActivity;
     }
 
-    private String lastTimeOfDayPkg = null;
     private java.util.Map<String, Integer> timeOfDayUsage = null;
 
     private void recordTimeOfDay(String pkg) {
