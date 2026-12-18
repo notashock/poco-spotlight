@@ -27,9 +27,8 @@ final class AppHealth {
     private static final String KEY_PENDING_AT = "phone_restart_pending_at";
     private static final String KEY_PENDING_WHY = "phone_restart_pending_why";
     private static final String KEY_LAST_AT = "phone_restart_last_at";
-    static final int FREE_MEM_MIN_PCT = 10;    // restart below this much free RAM
-    static final int MAX_UPTIME_DAYS = 7;      // restart after a week without one
-    private static final long MIN_GAP_MS = 24 * 3_600_000L; // at most one automatic restart a day
+    static final int FREE_MEM_MIN_PCT = RestartPolicy.FREE_MEM_MIN_PCT;
+    static final int MAX_UPTIME_DAYS = RestartPolicy.MAX_UPTIME_DAYS;
 
     static int pssMb() {
         return (int) (Debug.getPss() / 1024);
@@ -50,22 +49,22 @@ final class AppHealth {
     static String idleCheck(Context ctx) {
         long[] mem = phoneMemory(ctx);
         long freePct = mem[0] * 100 / Math.max(1, mem[1]);
-        long upDays = phoneUptimeMs() / 86_400_000L;
-        String reason = mem[2] == 1 || freePct < FREE_MEM_MIN_PCT
-                ? "phone memory low: " + mem[0] + " MB free of " + mem[1] + " MB"
-                : upDays >= MAX_UPTIME_DAYS ? "phone running for " + upDays + " days" : null;
+        long last = prefs(ctx).getLong(KEY_LAST_AT, 0);
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        boolean audioBusy = am != null && (am.isMusicActive() || am.getMode() != AudioManager.MODE_NORMAL);
+        String[] d = RestartPolicy.decide(mem[0], mem[1], mem[2] == 1, phoneUptimeMs(),
+                System.currentTimeMillis() - last, audioBusy);
+        String reason = d[0];
         String measured = mem[0] + " MB free (" + freePct + "%), up " + ago(System.currentTimeMillis() - phoneUptimeMs());
         if (reason == null) {
             log("Idle check: " + measured + ", fine");
             return null;
         }
-        long last = prefs(ctx).getLong(KEY_LAST_AT, 0);
-        if (System.currentTimeMillis() - last < MIN_GAP_MS) {
+        if (RestartPolicy.WAIT_GAP.equals(d[1])) {
             log("Idle check: " + reason + ", but restarted " + ago(last) + " ago, waiting");
             return null;
         }
-        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-        if (am != null && (am.isMusicActive() || am.getMode() != AudioManager.MODE_NORMAL)) {
+        if (RestartPolicy.WAIT_AUDIO.equals(d[1])) {
             log("Idle check: " + reason + ", but audio or a call is active, waiting");
             return null;
         }
