@@ -98,8 +98,9 @@ final class AppHealth {
         SharedPreferences p = prefs(ctx);
         long pending = p.getLong(KEY_PENDING_AT, 0);
         if (pending > 0 && phoneUptimeMs() < System.currentTimeMillis() - pending) {
-            log(String.format(Locale.US, "Phone back up, %d s after restart (%s)",
-                    (System.currentTimeMillis() - pending) / 1000, p.getString(KEY_PENDING_WHY, "?")));
+            long bootedAt = System.currentTimeMillis() - phoneUptimeMs(); // time to unlock doesn't count
+            log(String.format(Locale.US, "Phone restarted (%s): booted %d s after the request",
+                    p.getString(KEY_PENDING_WHY, "?"), Math.max(0, (bootedAt - pending) / 1000)));
             p.edit().remove(KEY_PENDING_AT).remove(KEY_PENDING_WHY).apply();
         } else if (pending > 0 && System.currentTimeMillis() - pending > 10 * 60_000L) {
             log("Phone restart (" + p.getString(KEY_PENDING_WHY, "?") + ") did not happen");
