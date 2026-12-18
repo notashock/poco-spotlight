@@ -1,4 +1,4 @@
-﻿# Poco Spotlight
+# Poco Spotlight
 
 Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso Clock** widget for Android (built for POCO / HyperOS).
 
@@ -11,7 +11,37 @@ Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso
   - **Local Voice Search**: Auto-starts on-device SpeechRecognizer with live partial streaming and cancels automatically if you start typing.
   - **Enter-to-Launch**: Pressing Enter opens the top-most matched app.
   - **Storage File Search**: Direct SpotlightFileProvider (content://com.ab.pocospotlight.files) for opening PDFs, images, videos, audio, docs, and archives.
-  - **Digital Assistant Support**: Supports ndroid.intent.action.ASSIST and SEARCH_LONG_PRESS so it can be mapped to Power-button hold or corner-swipe gestures.
+  - **Digital Assistant Support**: Supports `android.intent.action.ASSIST` and `SEARCH_LONG_PRESS` so it can be mapped to Power-button hold or corner-swipe gestures.
+
+## Project structure
+Plain Java, no Gradle. Code lives under `src/com/ab/pocospotlight/`; tests mirror it under `test/com/ab/pocospotlight/`.
+
+```
+AndroidManifest.xml
+res/                    layouts, drawables, colors (values / values-night), widget and accessibility XML
+src/com/ab/pocospotlight/
+├── SpotlightActivity, WellbeingActivity       the search screen and the Digital Wellbeing / App info dashboard
+├── SpotlightAccessibilityService               app-switch tracking, keyboard restore, phone restart via the power menu
+├── QuickballService                            floating ball with the swipe-to-switch app arc
+├── MediaListenerService                        now-playing state for the search screen and clock widget
+├── IdleIndexOptimizerService                   idle-time index upkeep and the automatic restart check
+├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider   home-screen widgets
+├── SpotlightApp, SpotlightFileProvider         app startup, file sharing for search results
+├── search/    ranking, matching, learned picks, recents; result rows (AppEntry, ActionEntry, SettingEntry, SearchItem)
+├── index/     the search index and its SQLite database, sync, files, contacts
+├── usage/     time-of-day apps, usage history, Wellbeing stats, app install/remove history, foreground-app tracking
+├── health/    restart decision (RestartPolicy), restart watchdog (AppHealth), debug log
+└── ui/        now-playing card
+```
+
+The top-level classes are the Android components named in the manifest. They stay in `com.ab.pocospotlight` on purpose: the phone stores their class names for widgets, accessibility and notification access, so moving them would switch those off after an update.
 
 ## Build
-Requires Android SDK uild-tools (apt2, d8, zipalign, pksigner), platforms/android-34/android.jar, and JDK 17+.
+Requires Android SDK `build-tools` (`aapt2`, `d8`, `zipalign`, `apksigner`), `platforms/android-34/android.jar`, and JDK 17+.
+
+Tests are plain `main()` programs. Compile them against `android.jar`, the sources and the generated `R.java`, then run each suite:
+
+```
+javac -cp android.jar -sourcepath src -d out $(find test -name '*.java') <build>/gen/com/ab/pocospotlight/R.java
+java -cp "out;android.jar" com.ab.pocospotlight.search.SearchRankerTest
+```
