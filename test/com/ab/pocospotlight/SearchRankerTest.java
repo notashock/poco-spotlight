@@ -118,6 +118,29 @@ public class SearchRankerTest {
         check("mentioned app first", inApp.searchApp, youtube);
         check("mention stripped", inApp.searchText, "cats");
 
+        // Two apps share the named word: the closest name wins, even against many past picks.
+        AppEntry ytMusic = searchable("YouTube Music", "com.google.android.apps.youtube.music");
+        List<AppEntry> bothYt = Arrays.asList(ytMusic, youtube);
+        LearnedRanking likesMusic = EMPTY;
+        for (int i = 0; i < 20; i++) {
+            likesMusic = likesMusic.withPick("cats on youtube", "Search in YouTube Music for \"cats\"", "In-App",
+                    ytMusic.packageName, false, ytMusic.titleLower);
+        }
+        check("youtube -> YouTube over YouTube Music",
+                first(rank("cats on youtube", NONE, NONE, NONE, bothYt, likesMusic), "In-App").searchApp, youtube);
+        check("youtube music -> YouTube Music",
+                first(rank("lofi on youtube music", NONE, NONE, NONE, bothYt, EMPTY), "In-App").searchApp, ytMusic);
+
+        List<SearchItem> slashYt = new ArrayList<>();
+        SearchRanker.addSlashCommand("/youtube cats", snap(Arrays.asList(ytMusic, youtube), bothYt), slashYt);
+        check("slash exact name first", slashYt.get(0).searchApp, youtube);
+
+        // A "Search in" row already showing as a recent isn't listed a second time.
+        ranked = rank("cats on youtube", Arrays.asList(row("Search in YouTube for \"cats\"", "In-App", 400)),
+                NONE, NONE, searchApps, EMPTY);
+        check("recent in-app row not repeated",
+                (int) ranked.stream().filter(i -> i.title.equals("Search in YouTube for \"cats\"")).count(), 1);
+
         // Past picks with the same words move an app up.
         LearnedRanking likesYouTube = EMPTY;
         for (int i = 0; i < 5; i++) {

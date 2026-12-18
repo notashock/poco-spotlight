@@ -209,7 +209,14 @@ final class SearchRanker {
         if (merged.size() > MAX_RESULTS) merged.subList(MAX_RESULTS, merged.size()).clear();
 
         String query = q.text;
-        if (!q.open && !q.slash && query.length() >= 2) merged.addAll(inAppSuggestions(query, searchable, learned));
+        if (!q.open && !q.slash && query.length() >= 2) {
+            Set<String> titles = new HashSet<>();
+            for (SearchItem item : merged) titles.add(item.title.toLowerCase(Locale.ROOT));
+            // A "Search in" row picked before already shows as a recent; don't list it twice.
+            for (SearchItem item : inAppSuggestions(query, searchable, learned)) {
+                if (titles.add(item.title.toLowerCase(Locale.ROOT))) merged.add(item);
+            }
+        }
         if (merged.isEmpty()) return merged;
         if (!q.open) {
             boolean isLongSearch = query.length() >= 14 || query.trim().contains(" ");
@@ -242,7 +249,8 @@ final class SearchRanker {
             if (prio > 3 && appCategory(app.packageName) == null
                     && !termAffinity.containsKey(app.packageName)) continue;
             prio = Math.min(prio, 3);
-            boolean appMentioned = mentionsApp(qTokens, app.titleLower);
+            int named = mentionedWords(qTokens, app.titleLower);
+            boolean appMentioned = named > 0;
             String effectiveQuery = appMentioned ? stripAppMention(query, app.titleLower) : query;
             SearchItem inApp = new SearchItem();
             inApp.title = "Search in " + app.title + " for \"" + effectiveQuery + "\"";
@@ -259,8 +267,12 @@ final class SearchRanker {
             if (qCategory != null && qCategory.equals(appCategory(app.packageName))) affinity += 120;
             int learned = Math.min(80, appInAppHits * 6) + idleBoost + affinity;
             // Strong learned/content fit: ranks above the web row, still below real on-device matches.
+            // The app the user named. The closest name wins: "youtube" picks YouTube over YouTube Music
+            // (an unnamed title word costs 200), "youtube music" picks YouTube Music (each named word
+            // is worth 100). Past picks only break ties, so they are capped below those steps.
+            int unnamed = app.titleLower.trim().split("\\s+").length - named;
             inApp.score = appMentioned
-                    ? computeRankScore(0, 180 + prio, learned) // the app the user named; prio only breaks ties
+                    ? computeRankScore(0, 300 + prio + 200 * unnamed - 100 * (Math.min(3, named) - 1), Math.min(90, learned))
                     : affinity >= 150
                     ? computeRankScore(0, 600, Math.min(200, learned))
                     : computeRankScore(prio * 4, 800, Math.min(120, learned));
@@ -363,17 +375,23 @@ final class SearchRanker {
     }
 
     static boolean mentionsApp(String[] qTokens, String appTitleLower) {
-        if (qTokens == null || appTitleLower == null || appTitleLower.isEmpty()) return false;
-        String[] appWords = appTitleLower.split("\\s+");
-        for (String qt : qTokens) {
-            if (qt.length() < 3) continue;
-            for (String aw : appWords) {
-                if (aw.length() >= 3 && (aw.equals(qt) || aw.startsWith(qt) && qt.length() >= 4)) {
-                    return true;
+        return mentionedWords(qTokens, appTitleLower) > 0;
+    }
+
+    /** How many words of the app's title the query names ("cats on youtube": YouTube 1, YouTube Music 1). */
+    static int mentionedWords(String[] qTokens, String appTitleLower) {
+        if (qTokens == null || appTitleLower == null || appTitleLower.isEmpty()) return 0;
+        int n = 0;
+        for (String aw : appTitleLower.split("\\s+")) {
+            if (aw.length() < 3) continue;
+            for (String qt : qTokens) {
+                if (qt.length() >= 3 && (aw.equals(qt) || aw.startsWith(qt) && qt.length() >= 4)) {
+                    n++;
+                    break;
                 }
             }
         }
-        return false;
+        return n;
     }
 
     static String stripAppMention(String rawQuery, String appTitleLower) {
@@ -455,7 +473,8 @@ final class SearchRanker {
                     item.appPackage = app.packageName;
                     item.searchApp = app;
                     item.searchText = searchQuery;
-                    item.score = computeRankScore(s, -20, 0);
+                    // "/youtube" also prefix-matches YouTube Music; the exact name wins that tie.
+                    item.score = computeRankScore(s, -20, 0) + (app.titleLower.equals(appLower) ? 0 : 1);
                     matches.add(item);
                 }
             }
