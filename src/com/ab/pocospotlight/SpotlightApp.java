@@ -56,6 +56,14 @@ public class SpotlightApp extends Application {
             }
         }, pkgFilter);
 
+        // Unlocking ends a break, so the away time widget is brought up to date right then.
+        registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                SearchIndex.IO.execute(() -> AwayTimeWidgetProvider.refresh(app));
+            }
+        }, new IntentFilter(Intent.ACTION_USER_PRESENT));
+
         watchContacts(this);
     }
 
