@@ -15,6 +15,7 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
@@ -44,6 +45,7 @@ public class QuickballService extends Service {
 
     private static final long IDLE_COLLAPSE_MS = 2800L;
     private static final long LONG_PRESS_MS = 300L;
+    private static final long RELEASE_SETTLE_MS = 90L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager wm;
@@ -66,6 +68,8 @@ public class QuickballService extends Service {
     private final List<Double> radialAngles = new ArrayList<>();
     private TextView hoverLabelView;
     private int hoveredIdx = -1;
+    private int prevHoveredIdx = -1;
+    private long hoverChangedAt;
 
     private int containerW;
     private int containerH;
@@ -285,6 +289,8 @@ public class QuickballService extends Service {
                     inRadialMenu = false;
                     isRepositioning = false;
                     hoveredIdx = -1;
+                    prevHoveredIdx = -1;
+                    hoverChangedAt = 0;
                     handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                     return true;
 
@@ -333,9 +339,11 @@ public class QuickballService extends Service {
                         return true;
                     }
                     if (inRadialMenu) {
-                        int chosen = hoveredIdx;
-                        // A quick flick may not reach a bubble: take the one it points at.
-                        if (chosen < 0) chosen = pickBubbleAt(event.getRawX(), event.getRawY(), dp(14), 180.0);
+                        // A lifting finger slides a little: a bubble-to-other change just before release is that slide.
+                        boolean slid = prevHoveredIdx >= 0 && SystemClock.uptimeMillis() - hoverChangedAt < RELEASE_SETTLE_MS;
+                        int chosen = slid ? prevHoveredIdx : hoveredIdx;
+                        // A cancel (system took the touch) never launches.
+                        if (event.getAction() == MotionEvent.ACTION_CANCEL) chosen = -1;
                         String chosenUri = (chosen >= 0 && chosen < radialIntentUris.size())
                                 ? radialIntentUris.get(chosen) : null;
                         // Launch first, close the arc alongside: no waiting on the close animation.
@@ -728,8 +736,11 @@ public class QuickballService extends Service {
 
     private void updateRadialHover(float rawX, float rawY) {
         if (radialOverlay == null || radialBubbles.isEmpty() || radialAngles.isEmpty()) return;
-        int newHover = pickBubbleAt(rawX, rawY, dp(22), 38.0);
+        // Half way out before a bubble lights up, so a short drag or a drift near the ball opens nothing.
+        int newHover = pickBubbleAt(rawX, rawY, arcRadius / 2, 38.0);
         if (newHover != hoveredIdx) {
+            prevHoveredIdx = hoveredIdx;
+            hoverChangedAt = SystemClock.uptimeMillis();
             hoveredIdx = newHover;
             for (int i = 0; i < radialBubbles.size(); i++) {
                 ImageView b = radialBubbles.get(i);

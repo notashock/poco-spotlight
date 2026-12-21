@@ -11,8 +11,9 @@ import android.os.Handler;
 import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 
-import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Enabling this under Notification access lets search read the playing track, and keeps the clock
@@ -21,25 +22,9 @@ import java.util.List;
 public class MediaListenerService extends NotificationListenerService {
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final List<MediaController> watched = new ArrayList<>();
+    private final Map<MediaController, MediaController.Callback> watched = new HashMap<>();
     private final Runnable push = () -> ClockWidgetProvider.refresh(this);
     private final MediaSessionManager.OnActiveSessionsChangedListener sessions = this::watch;
-    private final MediaController.Callback callback = new MediaController.Callback() {
-        @Override
-        public void onPlaybackStateChanged(PlaybackState state) {
-            changed();
-        }
-
-        @Override
-        public void onMetadataChanged(MediaMetadata metadata) {
-            changed();
-        }
-
-        @Override
-        public void onSessionDestroyed() {
-            changed();
-        }
-    };
     private MediaSessionManager msm;
 
     @Override
@@ -67,15 +52,45 @@ public class MediaListenerService extends NotificationListenerService {
     }
 
     private void watch(List<MediaController> list) {
-        for (MediaController c : watched) c.unregisterCallback(callback);
+        for (Map.Entry<MediaController, MediaController.Callback> e : watched.entrySet()) e.getKey().unregisterCallback(e.getValue());
         watched.clear();
         if (list != null) {
             for (MediaController c : list) {
-                c.registerCallback(callback, main);
-                watched.add(c);
+                MediaController.Callback cb = callbackFor(c);
+                c.registerCallback(cb, main);
+                watched.put(c, cb);
             }
         }
         changed();
+    }
+
+    /** Players report position every second or so; only a change of play state or track redraws the widget. */
+    private MediaController.Callback callbackFor(MediaController c) {
+        return new MediaController.Callback() {
+            int lastState = stateOf(c.getPlaybackState());
+
+            @Override
+            public void onPlaybackStateChanged(PlaybackState state) {
+                int s = stateOf(state);
+                if (s == lastState) return;
+                lastState = s;
+                changed();
+            }
+
+            @Override
+            public void onMetadataChanged(MediaMetadata metadata) {
+                changed();
+            }
+
+            @Override
+            public void onSessionDestroyed() {
+                changed();
+            }
+        };
+    }
+
+    private static int stateOf(PlaybackState st) {
+        return st == null ? -1 : st.getState();
     }
 
     /** Players fire several callbacks per track change; one widget update covers them. */

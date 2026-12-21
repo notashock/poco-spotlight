@@ -87,24 +87,32 @@ public class IdleIndexOptimizerService extends JobService {
         }
     }
 
+    private volatile boolean stopped;
+
     @Override
     public boolean onStartJob(JobParameters params) {
+        stopped = false;
         new Thread(() -> {
+            Context ctx = getApplicationContext();
             String restartWhy = null;
             try {
-                optimizeAndClean(getApplicationContext(), "idle");
-                IndexSync.idleMaintenance(getApplicationContext());
-                restartWhy = AppHealth.idleCheck(getApplicationContext()); // job only runs while the device is idle
+                optimizeAndClean(ctx, "idle");
+                if (!stopped) IndexSync.idleMaintenance(ctx);
+                if (!stopped) restartWhy = AppHealth.idleCheck(ctx); // job only runs while the device is idle
             } finally {
                 jobFinished(params, false);
             }
-            if (restartWhy != null) AppHealth.restartPhone(getApplicationContext(), "idle", restartWhy);
+            if (restartWhy == null) return;
+            // The system stops the job when the phone wakes; never restart a phone someone just picked up.
+            if (stopped || !AppHealth.stillIdle(ctx)) AppHealth.note("Idle check: " + restartWhy + ", but the phone woke up, waiting");
+            else AppHealth.restartPhone(ctx, "idle", restartWhy);
         }, "spotlight-idle-llm").start();
         return true;
     }
 
     @Override
     public boolean onStopJob(JobParameters params) {
+        stopped = true;
         return true;
     }
 

@@ -149,24 +149,24 @@
 
         <ImageView
             android:id="@+id/clock_media_prev"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:contentDescription="Previous track"
             android:padding="7dp"
             android:src="@drawable/ic_media_prev"
             android:tint="#F5EDE4" />
         <ImageView
             android:id="@+id/clock_media_play"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:contentDescription="Play or pause"
-            android:padding="7dp"
+            android:padding="8dp"
             android:src="@drawable/ic_media_pause"
             android:tint="#F5EDE4" />
         <ImageView
             android:id="@+id/clock_media_next"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
             android:contentDescription="Next track"
             android:padding="7dp"
             android:src="@drawable/ic_media_next"

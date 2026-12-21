@@ -2,6 +2,7 @@ package com.ab.pocospotlight;
 
 import com.ab.pocospotlight.health.*;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -14,7 +15,10 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Build;
 import android.os.Handler;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -31,6 +35,7 @@ import java.util.List;
 public class ClockWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_MEDIA = "com.ab.pocospotlight.CLOCK_MEDIA";
+    private static final String ACTION_GREETING = "com.ab.pocospotlight.CLOCK_GREETING";
     private static final String EXTRA_KEY = "media_key";
     private static final int KEY_PREV = 1, KEY_TOGGLE = 2, KEY_NEXT = 3;
     // shortcut: a paused player stays on the widget until the next refresh after this; add an alarm if it lingers.
@@ -43,6 +48,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         String action = intent.getAction();
         if (ACTION_MEDIA.equals(action)) {
             Context app = context.getApplicationContext();
+            tick(app);
             sLastKey = null; // always redraw after a tap, even if the player reports nothing new
             sendMediaKey(app, intent.getIntExtra(EXTRA_KEY, 0));
             // The player's callback usually refreshes us; this covers players that report late or never.
@@ -51,7 +57,8 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                 refresh(app);
                 result.finish();
             }, 450);
-        } else if (Intent.ACTION_TIME_CHANGED.equals(action) || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
+        } else if (ACTION_GREETING.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
+                || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
             sLastKey = null;
             refresh(context);
         }
@@ -68,6 +75,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
         int[] ids = awm.getAppWidgetIds(new ComponentName(ctx, ClockWidgetProvider.class));
         if (ids == null || ids.length == 0) return;
+        scheduleGreeting(ctx);
         String greeting = greetingForHour(Calendar.getInstance().get(Calendar.HOUR_OF_DAY));
         MediaController c = activeController(ctx);
         PlaybackState st = c == null ? null : c.getPlaybackState();
@@ -148,29 +156,31 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                 && SystemClock.elapsedRealtime() - st.getLastPositionUpdateTime() < PAUSED_KEEP_MS;
     }
 
-    /** Same path as the search now-playing card, which works with every player tried: media button events. */
+    /**
+     * The system's media-key route, as a headset button would: Apple Music ignores both button events
+     * and transport controls that this app sends to its session. Explicit pause/play, not a toggle.
+     */
     private static void sendMediaKey(Context ctx, int key) {
-        int code = key == KEY_PREV ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
-                : key == KEY_NEXT ? KeyEvent.KEYCODE_MEDIA_NEXT : KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
         MediaController c = activeController(ctx);
-        boolean sent = false;
-        if (c != null) {
-            try {
-                sent = c.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code))
-                        & c.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-            } catch (RuntimeException e) {
-                DebugLog.e("media", "widget key to " + c.getPackageName() + " failed", e);
-            }
+        boolean playing = c != null && isPlaying(c.getPlaybackState());
+        int code = key == KEY_PREV ? KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                : key == KEY_NEXT ? KeyEvent.KEYCODE_MEDIA_NEXT
+                : playing ? KeyEvent.KEYCODE_MEDIA_PAUSE : KeyEvent.KEYCODE_MEDIA_PLAY;
+        AudioManager am = ctx.getSystemService(AudioManager.class);
+        if (am != null) {
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
         }
-        if (!sent) { // no session access, or the player refused: let the system route the key
-            AudioManager am = ctx.getSystemService(AudioManager.class);
-            if (am != null) {
-                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
-                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
-            }
-        }
-        DebugLog.i("media", "widget key " + key + " -> " + (c == null ? "no session" : c.getPackageName())
-                + (sent ? " (session)" : " (system)"));
+        DebugLog.i("media", "widget key " + KeyEvent.keyCodeToString(code) + " (system), showing "
+                + (c == null ? "no session" : c.getPackageName()));
+    }
+
+    /** Widgets can't do view haptics, so the tap gets a short click from the vibrator. */
+    private static void tick(Context ctx) {
+        Vibrator v = ctx.getSystemService(Vibrator.class);
+        if (v == null || !v.hasVibrator()) return;
+        if (Build.VERSION.SDK_INT >= 29) v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+        else v.vibrate(VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE));
     }
 
     /** For the debug log: access, sessions and what the widget last showed. */
@@ -230,6 +240,23 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     private static String firstNonEmpty(String... values) {
         for (String v : values) if (v != null && !v.trim().isEmpty()) return v.trim();
         return "";
+    }
+
+    /** One non-waking alarm at the next greeting change; no periodic widget updates. */
+    private static void scheduleGreeting(Context ctx) {
+        AlarmManager am = ctx.getSystemService(AlarmManager.class);
+        if (am == null) return;
+        Calendar next = Calendar.getInstance();
+        int h = next.get(Calendar.HOUR_OF_DAY);
+        int at = h < 5 ? 5 : h < 12 ? 12 : h < 17 ? 17 : h < 21 ? 21 : 29; // 29 = 5 am tomorrow
+        next.set(Calendar.HOUR_OF_DAY, 0);
+        next.set(Calendar.MINUTE, 0);
+        next.set(Calendar.SECOND, 0);
+        next.set(Calendar.MILLISECOND, 0);
+        next.add(Calendar.HOUR_OF_DAY, at);
+        Intent i = new Intent(ctx, ClockWidgetProvider.class).setAction(ACTION_GREETING);
+        am.set(AlarmManager.RTC, next.getTimeInMillis(),
+                PendingIntent.getBroadcast(ctx, 30, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
     }
 
     private static String greetingForHour(int hour) {
