@@ -1,0 +1,208 @@
+# Upgrade plan: learned app prediction for Quickball, search and the widget
+
+Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phases 3 to 6 are not built.
+
+## Goal
+
+1. Quickball's bubbles, the empty-search apps and the apps widget contain the app you want more often.
+2. Empty search also shows contacts and files.
+3. Typed search gets a small nudge, without breaking its ordering rules.
+4. No ranking work happens during a swipe.
+5. It works well from the first day, trained on the usage history already on the phone.
+
+## How it works
+
+Each candidate app gets four features from 0 to 1. Its score is their weighted sum.
+
+| Feature | Formula |
+|---|---|
+| Recency | `1 / (1 + position in recent apps)`, 0 if absent |
+| Transition | `count(from => app) / (total(from) + 5)` |
+| Time of day | `TimeOfDayUsage.scored` value / highest candidate value |
+| Frequency | `log1p(all-day use) / log1p(highest all-day use)` |
+
+**One set of base weights, with relative priorities per place:** `weight used = base weight x priority`
+
+| | Recency | Transition | Time | Frequency |
+|---|---|---|---|---|
+| **Base weights** (trained, shared) | 2.0 | 3.0 | 0.35 | 0.4 |
+| Quickball priority | x1 | x1 | x0 | x0 |
+| Empty search priority | x1.25 | x1.2 | x1.5 | x1.5 |
+| Widget priority | x1.25 | x1 | x2 | x1 |
+
+- Training or updating changes only the base weights. Every place picks up the change, scaled by its own priorities.
+- Priorities are your choice and training never changes them. The learner scores with the base weights alone, so priorities cannot leak into what it learns.
+
+- Candidates: up to 15 recent apps, the top 20 apps for this hour, and the top 5 apps that usually follow the current one.
+- The base weights change only when retrained (Phase 6). What keeps learning is the data behind the features: transition counts, time-of-day use and recent apps change with every app switch.
+- When one app's outgoing transitions pass 60, they are halved so old habits fade.
+
+## Phase 1: validation (done)
+
+**Data:** Android's own usage events, the same source the app's Digital Wellbeing screen reads, copied from the phone over USB. It covers 9.6 days and 4,582 app openings. It was read only and stays on the PC.
+
+**Method:** replay the openings in order, predicting each one from earlier data only. Weights were tuned on the first 70%; every number below comes from the last 30%.
+
+**How often the opened app was among those shown**
+
+| Place | Today | Recent apps only | Shared trained weights | Change from today |
+|---|---|---|---|---|
+| Quickball, 5 bubbles | 57.1% | 57.1% | **62.8%** | +5.7 points |
+| Empty search, 3 apps | 28.2% | 47.8% | **53.0%** | +24.8 |
+| Empty search, 6 apps | 44.8% | 60.4% | **67.3%** | +22.5 |
+| Widget, first 5 | 39.8% | 50.5% | **54.1%** | +14.3 |
+| Widget, all 10 | 61.2% | 64.0% | **69.8%** | +8.6 |
+
+**Decisions**
+- **Fixed trained weights: yes.** They passed the 5-point condition everywhere. Separately tuned weights also beat today's rule in each of four time windows.
+- **Recency in the widget: keep it.** Without recency the first five drop to 41.5%.
+- **Relative priorities per place: yes, by preference.** They cost almost nothing. On the same last 30%, measured with search time at x1:
+
+| Place | Base weights only | With priorities | With priorities and pairwise learning |
+|---|---|---|---|
+| Quickball, 5 bubbles | 62.8% | 62.7% | 62.8% |
+| Empty search, 3 apps | 53.0% | 53.1% | 54.3% |
+| Empty search, 6 apps | 67.3% | 66.7% | 65.8% |
+| Widget, first 5 | 54.1% | 55.2% | 54.6% |
+| Widget, all 10 | 69.8% | 70.5% | 70.3% |
+
+  Raising search time to x1.5 then gave 52.5% for 3 apps and 67.2% for 6.
+
+- **Pairwise learning in the app: no.** With priorities it lands between 0.9 points worse and 1.2 points better than fixed weights, short of the 2 points required. It stays in the test folder, to be tried again when there is more data.
+
+**Limits of this result**
+- It is one person and under 10 days, so weekly habits are barely covered.
+- It counts all app openings, not only those made from Quickball, search or the widget. Some are not choices, such as a link opening the browser.
+- Quickball's gain is smaller when switching directly from one app to another: 76.3% to 79.0%, measured with the untrained starting weights. The rest comes from openings that passed through the launcher, which may include the system's recent-apps screen.
+- Much of the search and widget gain comes from adding recency alone.
+
+**Built**
+- `usage/SwitchPredictor.java`: features, scoring, bubble order, transition counts. Nothing in the app calls it yet.
+- `test/.../usage/SwitchReplay.java`: the replay. Its header explains how to run it on new phone data.
+- `test/.../usage/PairwiseRanker.java`: the learner, used by the replay only.
+- `TimeOfDayUsage`: the weekly-app check no longer rescans all data for each app. Results are identical.
+- Search now counts which row you pick, and the debug export shows the counts.
+
+## Phase 2: contacts and files in empty search (built)
+
+**Before:** the empty list had 6 rows: suggested apps plus up to 3 recents. Contacts and files can appear only as recents. They rarely last there, because all recents share one 15-row list and every app switch adds to it while Quickball is on.
+
+**New layout, still 6 rows**
+- 3 suggested apps, closest to the search bar as now.
+- 3 rows for contacts and files: at least one of each when available, with the third going to the next most recently opened one.
+- If there are not enough contacts and files, other recents and then apps fill the gaps.
+
+**Where the rows come from**
+1. Contacts, files and folders opened from Spotlight before, most recent first. These already have a working intent saved.
+2. If there are none: the person called most recently, and the newest non-folder file in the index. Both use data the app already loads (`ContactDirectory` reads outgoing calls; `FileIndex` has a newest-first order). With no permission or no index, skip this step; never start a storage scan for it.
+
+**Changes**
+- `search/RecentItems.java`: `push` keeps 15 app rows and 15 other rows separately, so app switches cannot push out contacts and files. The saved format does not change.
+- `search/SearchRanker.java`: `onDevice` adds 5 points per recents position, so count positions among non-app rows. Otherwise the longer list would weaken older files in typed search. `emptySuggestions` gets the new layout; put the row selection in a pure method so it can be tested.
+- `index/ContactBook.java`, `index/ContactDirectory.java`: expose the last call time on an entry if it is not already kept.
+- `search/DeviceSearch.java`: reuse the existing contact and file row building for the fallback rows.
+- A file row is dropped if its file is gone. This is one quick lookup per saved file when the list is built, not a scan. Links without a path cannot be checked.
+- Contact and file rows are hidden while the phone is locked, since search can be opened there. The list is also redrawn if the phone was locked with search open.
+- Calling or messaging someone from search now saves them to recents. Before, only opening the contact did.
+- Contact rows here have the same call and WhatsApp buttons as search results.
+
+**Tests**
+- 20 app switches do not remove a saved contact or file.
+- A contact and a file both appear when both exist; only contacts gives up to 3 contacts; neither gives apps.
+- No app appears twice, there are never more than 6 rows, and none are contacts or files when locked.
+- The row limits apply to apps and other rows separately, and a file outlives 30 app switches.
+
+**Check on the phone**
+- Open a contact and a file from search, use several apps, then open empty search: both are there and open correctly.
+- Call and WhatsApp buttons work from these rows.
+- Lock the phone and open search: no contacts or files.
+- Empty search opens as fast as before.
+
+## Phase 3: Quickball with first training from history
+
+**First training, on the phone**
+- On first run, read all usage events Android still has (about 10 days on this phone) and fill the transition counts from them. The app does this itself, so no usage data is packed into the APK.
+- Move the event-to-switch code from `SwitchReplay` into `SwitchPredictor`, so training and validation use the same rules.
+- Time-of-day data already comes from the same history. The base weights and priorities above are built in.
+- Do it once, off the main thread. After that only live switches are counted, so nothing is counted twice.
+- Without Usage access, start empty and learn from live switches.
+
+**`usage/ForegroundTracker.java`**
+- Add `switchedFrom` to `Result`, backed by its own `lastAppPkg`. Home and Spotlight do not reset it.
+- Set it whether or not Quickball is on, for launchable apps only.
+- Also count the `FrameLayout` path, because returning to an open app is often reported that way.
+
+**New `usage/SwitchSuggestions.java`** (Android side)
+- Owns the `app_transitions` pref, the first training, and one background thread.
+- Publishes an unchanging snapshot: which app it was computed for, and the candidates ranked for each place with `weightsFor(base, priorities)`, with title, package and launch URI.
+
+**`SpotlightAccessibilityService.java`**
+- On a foreground change, including to home, record the switch and rebuild the snapshot. This is the only place live transitions are recorded.
+
+**`QuickballService.java`**
+- `loadTop5Recents()` uses the snapshot if it matches the app on screen; otherwise it runs today's code.
+- Slot 0 is always the most recent app. The predictor picks the other four, shown in recency order, so the arc looks as it does today when prediction and recency agree.
+
+**`IdleIndexOptimizerService.java`**
+- Drop transitions for uninstalled apps, through `SwitchSuggestions` on its own thread.
+
+**Tests**
+- A, home, B gives A => B; A, Spotlight, B gives A => B; A, A gives nothing; dialogs and keyboards give nothing.
+- Training twice gives the same counts as training once.
+
+**Check on the phone**
+- Swipe from an app, from home, twice quickly, on the lock screen, and with accessibility off.
+- After installing, the bubbles use the trained history straight away.
+- Check whether returning to an already open app updates the recents list. The current code appears to skip it in the `FrameLayout` case, which would affect slot 0.
+- Log the snapshot build time, and confirm the swipe only reads it.
+
+## Phase 4: search
+
+**Empty search:** the 3 app rows come from the snapshot when it matches; otherwise from the time-of-day list.
+
+**Typed search** (`SearchRanker.apps`)
+- Add a `Map<String, Integer>` of package to bonus (0 to 40) into the existing boost, which stays capped at 490.
+- 40 is below the 50-point gap between apps and actions, and below one past pick (up to 78), so your own choices still win.
+- Update the callers: `SearchRanker.onDevice`, `SpotlightActivity.onQueryChanged` and `SearchRankerTest`.
+- Look at the pick counts from Phase 1 first. If more than about 15% of typed picks are not the top result, typed search deserves its own design.
+
+**Tests**
+- An exact name still wins with the full bonus on another app; a weaker match never passes a stronger tier; an empty map gives today's order.
+
+## Phase 5: apps widget
+
+**`TimeAppsWidgetProvider.java`**
+- `rankedForNow` uses the snapshot built when the home screen appears; otherwise today's list. Empty slots are filled from today's list.
+- The best 5 apps fill the first row and the next 5 the second.
+- An app that stays in its row keeps its slot; only replaced apps change.
+- Refresh when a new home-screen snapshot is ready, instead of on every app opened. Keep the refreshes for the 30-minute timer, resizing and usage-access changes.
+- Make `refresh` synchronized, because it would also run on the background thread.
+
+**Tests** (slot rule in a pure method)
+- An app that stays keeps its slot; the first row always holds the best five; with no snapshot the list is today's.
+
+**Check on the phone:** icons are current when home appears, do not flicker, and open the right app.
+
+## Phase 6: check again with new data
+
+After about two weeks of use, copy the usage events again and rerun `SwitchReplay`.
+- If retuned base weights beat the current ones by 2 points or more on average, update the base weights. Leave the priorities alone.
+- If pairwise learning beats fixed weights by 2 points or more, add it, saving only the base weights in a versioned pref that falls back to the defaults if damaged.
+
+## Storage and rollback
+
+- New prefs in `spotlight_prefs`: `search_pick_positions` (Phase 1) and `app_transitions` (Phase 3). Existing keys keep their format.
+- An older APK ignores the new keys. It would trim the longer recents list from Phase 2 back to 15 rows.
+- Usage data never leaves the phone, apart from the copy made over USB for the replay. The debug export adds only the search pick counts.
+
+## Risks
+
+| Risk | Handling |
+|---|---|
+| Bubbles feel less predictable | Slot 0 fixed, the rest in recency order |
+| Weights fit this week's habits too closely | Tested on later data than they were tuned on; checked again in Phase 6 |
+| Widget icons move around | Apps that stay in a row keep their slot; updates mainly on reaching home |
+| Extra work on every app switch | One background thread, build time logged in Phase 3 |
+| Usage access or accessibility turned off | Falls back to today's behaviour |
+
+Separate from this upgrade: `LearnedRanking.boost` uses the first matching learned prefix it finds, not the strongest one. That deserves its own small fix.

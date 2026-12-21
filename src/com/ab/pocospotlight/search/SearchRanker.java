@@ -5,9 +5,11 @@ import com.ab.pocospotlight.index.*;
 import com.ab.pocospotlight.usage.*;
 
 import static com.ab.pocospotlight.search.SearchMatcher.*;
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -147,8 +149,9 @@ public final class SearchRanker {
         }
 
         // Recently opened things (400+), matched by name or by the query that found them
-        for (int i = 0; i < recents.size(); i++) {
-            RecentItems.Entry r = recents.get(i);
+        int appPos = 0, otherPos = 0; // apps and other rows are kept separately, so each has its own age
+        for (RecentItems.Entry r : recents) {
+            int i = r.isApp() ? appPos++ : otherPos++;
             if (seenKeys.contains(r.titleLower + "|" + r.badge)) continue;
             int s = scoreMatchVariants(r.titleLower, r.initials, q.variants);
             if (s < 0 && !r.queryLower.isEmpty()) s = scoreMatchVariants(r.queryLower, "", q.variants);
@@ -287,14 +290,14 @@ public final class SearchRanker {
         return inAppScored;
     }
 
-    /** Empty search box: apps usually opened at this hour, then by overall use, then up to 3 recents. */
+    /** Empty search box: apps usually opened at this hour, then by overall use, with contacts and files (emptyLayout). */
     public static List<SearchItem> emptySuggestions(Context ctx) {
         List<SearchItem> suggestions = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Set<String> seenAppPkgs = new HashSet<>();
         LearnedRanking learned = SearchMemory.learned();
 
-        final int maxSuggestions = 6;
+        final int maxSuggestions = EMPTY_ROWS;
         int appCount = 0;
         List<AppEntry> apps = SearchIndex.snap().apps;
         List<String> nowApps = TimeOfDayUsage.top(UsageHistory.load(ctx), java.time.LocalDate.now().toEpochDay(),
@@ -346,21 +349,81 @@ public final class SearchRanker {
             }
         }
 
-        int recentCount = 0;
+        KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+        boolean locked = km != null && km.isKeyguardLocked();
+        IndexSnapshot snap = SearchIndex.snap();
+        List<SearchItem> recents = new ArrayList<>();
+        boolean anyContact = false, anyFile = false;
         for (RecentItems.Entry r : SearchMemory.recents()) {
-            if (recentCount >= 3) break;
-            if (r.isApp() && !r.appPackage.isEmpty() && !seenAppPkgs.add(r.appPackage)) continue;
+            if (locked && (r.isContact() || r.isFile())) continue;
             SearchItem item = recentItem(r);
             if (item == null || !seen.add(r.titleLower + "|" + item.badge)) continue;
+            if (r.isContact()) {
+                Uri uri = item.intent.getData();
+                SearchItem full = DeviceSearch.contactRow(snap.contacts, r.title, uri != null ? uri.getLastPathSegment() : null);
+                if (full != null) item = full;
+                anyContact = true;
+            } else if (r.isFile()) {
+                if (!DeviceSearch.fileStillThere(item.intent)) continue;
+                anyFile = true;
+            }
             if (item.subtitle.isEmpty()) item.subtitle = "Recent";
-            item.score = 100 + recentCount;
-            suggestions.add(item);
-            recentCount++;
+            recents.add(item);
         }
+        // Nothing opened from search yet: the person last called and the newest file.
+        if (!locked && !anyContact && snap.contacts != null) {
+            ContactBook.Entry last = ContactBook.lastCalled(snap.contacts);
+            SearchItem item = last == null ? null
+                    : DeviceSearch.contactRow(snap.contacts, last.displayName, String.valueOf(last.contactId));
+            if (item != null) recents.add(item);
+        }
+        if (!locked && !anyFile) {
+            SearchItem item = DeviceSearch.newestFile(snap.files);
+            if (item != null) recents.add(item);
+        }
+        return emptyLayout(suggestions, recents, locked);
+    }
 
-        // Cap the list: keep the recents, drop the lowest-ranked suggested apps (they come first in the list).
-        while (suggestions.size() > maxSuggestions && appCount > 0) suggestions.remove(--appCount);
-        return suggestions;
+    static final int EMPTY_ROWS = 6;
+    private static final int EMPTY_OTHER_ROWS = 3;
+
+    /**
+     * The empty-search rows, best first: apps, then up to 3 contacts and files, at least one of each when there
+     * is one. Other recents, then more apps, fill what is left. On the lock screen contacts and files stay hidden.
+     * recents: newest first.
+     */
+    static List<SearchItem> emptyLayout(List<SearchItem> apps, List<SearchItem> recents, boolean locked) {
+        List<SearchItem> contacts = new ArrayList<>(), files = new ArrayList<>(), others = new ArrayList<>();
+        Set<String> shownApps = new HashSet<>();
+        for (SearchItem a : apps.subList(0, Math.min(EMPTY_ROWS - EMPTY_OTHER_ROWS, apps.size()))) shownApps.add(a.appPackage);
+        for (SearchItem r : recents) {
+            if ("Contact".equals(r.badge)) contacts.add(r);
+            else if ("File".equals(r.badge) || "Recent".equals(r.badge) || "Folder".equals(r.badge)) files.add(r);
+            else if (!isAppRow(r) || shownApps.add(r.appPackage)) others.add(r);
+        }
+        Set<SearchItem> picked = new HashSet<>();
+        if (!locked) {
+            if (!contacts.isEmpty()) picked.add(contacts.get(0));
+            if (!files.isEmpty()) picked.add(files.get(0));
+            for (SearchItem r : recents) {
+                if (picked.size() < EMPTY_OTHER_ROWS && (contacts.contains(r) || files.contains(r))) picked.add(r);
+            }
+        }
+        for (SearchItem r : others) if (picked.size() < EMPTY_OTHER_ROWS) picked.add(r);
+
+        Set<String> recentApps = new HashSet<>();
+        for (SearchItem r : picked) if (isAppRow(r)) recentApps.add(r.appPackage);
+        List<SearchItem> out = new ArrayList<>();
+        for (SearchItem a : apps) {
+            if (out.size() < EMPTY_ROWS - picked.size() && !recentApps.contains(a.appPackage)) out.add(a);
+        }
+        for (SearchItem r : recents) if (picked.contains(r)) out.add(r);
+        for (int i = 0; i < out.size(); i++) out.get(i).score = i;
+        return out;
+    }
+
+    private static boolean isAppRow(SearchItem i) {
+        return "App".equals(i.badge) || "Suggested".equals(i.badge);
     }
 
     public static boolean isOpenCommand(String raw) {

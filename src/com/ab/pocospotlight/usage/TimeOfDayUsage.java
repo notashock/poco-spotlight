@@ -114,7 +114,7 @@ public final class TimeOfDayUsage {
         Map<String, Integer> near = new HashMap<>();
         Map<String, Integer> allDay = new HashMap<>();
         Map<String, Integer> daysUsed14 = new HashMap<>();
-        Map<String, Integer> sameWeekdayDays = new HashMap<>();
+        Map<String, int[]> daysPerWeekday = new HashMap<>(); // app -> days used on each weekday, all kept weeks
         String wPrefix = "w" + today + "|";
         for (Map.Entry<String, Integer> e : usage.entrySet()) {
             String k = e.getKey();
@@ -122,7 +122,7 @@ public final class TimeOfDayUsage {
                 long d = dayOf(k);
                 String pkg = k.substring(k.indexOf('|', 4) + 1);
                 if (d > epochDay - 14) daysUsed14.merge(pkg, 1, Integer::sum);
-                if (weekday(d) == today) sameWeekdayDays.merge(pkg, 1, Integer::sum);
+                daysPerWeekday.computeIfAbsent(pkg, x -> new int[8])[weekday(d)]++;
                 continue;
             }
             if (k.startsWith("w")) {
@@ -164,9 +164,9 @@ public final class TimeOfDayUsage {
             int days = daysUsed14.getOrDefault(pkg, 0);
             if (days >= DAILY_MIN_DAYS) {
                 near.merge(pkg, DAILY_BONUS, Integer::sum);
-            } else if (sameWeekdayDays.getOrDefault(pkg, 0) == 0
-                    && isWeekly(usage, pkg)) {
-                offDay.add(pkg); // its day isn't today
+            } else {
+                int[] perWeekday = daysPerWeekday.get(pkg);
+                if (perWeekday != null && perWeekday[today] == 0 && isWeekly(perWeekday)) offDay.add(pkg); // its day isn't today
             }
         }
         near.keySet().removeAll(offDay);
@@ -183,19 +183,23 @@ public final class TimeOfDayUsage {
         return out;
     }
 
-    /** Used on one weekday at least WEEKLY_MIN_DAYS times in the kept weeks, and never on most days. */
-    private static boolean isWeekly(Map<String, Integer> usage, String pkg) {
-        int[] perWeekday = new int[8];
-        int days = 0;
-        String suffix = "|" + pkg;
-        for (String k : usage.keySet()) {
-            if (k.startsWith("day|") && k.endsWith(suffix) && k.indexOf('|', 4) == k.length() - suffix.length()) {
-                perWeekday[weekday(dayOf(k))]++;
-                days++;
-            }
+    /** Each app's use over all hours. */
+    static Map<String, Integer> allDay(Map<String, Integer> usage) {
+        Map<String, Integer> out = new HashMap<>();
+        for (Map.Entry<String, Integer> e : usage.entrySet()) {
+            String k = e.getKey();
+            if (Character.isDigit(k.charAt(0))) out.merge(k.substring(k.indexOf('|') + 1), e.getValue(), Integer::sum);
         }
-        int best = 0;
-        for (int c : perWeekday) best = Math.max(best, c);
+        return out;
+    }
+
+    /** Used on one weekday at least WEEKLY_MIN_DAYS times in the kept weeks, and never on most days. */
+    private static boolean isWeekly(int[] perWeekday) {
+        int best = 0, days = 0;
+        for (int c : perWeekday) {
+            best = Math.max(best, c);
+            days += c;
+        }
         return best >= WEEKLY_MIN_DAYS && days < DAILY_MIN_DAYS;
     }
 

@@ -17,6 +17,7 @@ public final class SearchMemory {
 
     public static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_RECENT_FOLDERS = "recent_folders";
+    private static final String KEY_PICK_POSITIONS = "search_pick_positions";
     private static final int MAX_RECENT_FOLDERS = 10;
 
     private static volatile LearnedRanking sLearned;
@@ -71,6 +72,17 @@ public final class SearchMemory {
         if (!after.assoc.equals(before.assoc)) ed.putString(LearnedRanking.KEY_ASSOC, TimeOfDayUsage.serialize(after.assoc));
         if (!after.terms.equals(before.terms)) ed.putString(LearnedRanking.KEY_TERMS, TimeOfDayUsage.serialize(after.terms));
         ed.apply();
+    }
+
+    /** Counts which row a typed search was answered from (0 = best match), for the debug export. */
+    public static synchronized void recordPosition(Context ctx, int position) {
+        java.util.Map<String, Integer> counts = TimeOfDayUsage.parse(prefs(ctx).getString(KEY_PICK_POSITIONS, ""));
+        counts.merge(position >= 5 ? "5+" : String.valueOf(position), 1, Integer::sum);
+        prefs(ctx).edit().putString(KEY_PICK_POSITIONS, TimeOfDayUsage.serialize(counts)).apply();
+    }
+
+    public static String pickPositions(Context ctx) {
+        return new java.util.TreeMap<>(TimeOfDayUsage.parse(prefs(ctx).getString(KEY_PICK_POSITIONS, ""))).toString();
     }
 
     // ---- recently opened ----

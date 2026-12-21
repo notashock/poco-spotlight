@@ -183,6 +183,35 @@ public final class DeviceSearch {
         return out;
     }
 
+    /** The full row (call and WhatsApp buttons) of one contact from the in-memory list, or null. */
+    static SearchItem contactRow(List<ContactBook.Entry> all, String name, String contactId) {
+        if (all == null || name == null || contactId == null) return null;
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (SearchItem item : searchContactsInMemory(all, name, lower, Collections.singletonList(lower), Integer.MAX_VALUE)) {
+            if (contactId.equals(item.contactUri.getLastPathSegment())) return item;
+        }
+        return null;
+    }
+
+    /** The newest file (not a folder or hidden) in the in-memory index, or null. Never scans storage. */
+    static SearchItem newestFile(List<FileIndex.Entry> newestFirst) {
+        if (newestFirst == null) return null;
+        for (FileIndex.Entry e : newestFirst.subList(0, Math.min(FileIndex.CANDIDATES, newestFirst.size()))) {
+            if (e.isDir || e.name.startsWith(".")) continue;
+            List<SearchItem> row = fileItems(Collections.singletonList(e), "", Collections.singletonList(""), 1, true);
+            if (!row.isEmpty()) return row.get(0);
+        }
+        return null;
+    }
+
+    /** False when a saved file row points at a file that is gone. Links that carry no path count as present. */
+    static boolean fileStillThere(Intent open) {
+        Uri uri = open.getData();
+        if (uri == null || !SpotlightFileProvider.AUTHORITY.equals(uri.getAuthority())) return true;
+        String path = uri.getQueryParameter("path");
+        return path == null || new File(path).exists();
+    }
+
     public static List<SearchItem> queryContacts(Context ctx, String query, String qLower, List<String> qVariants, int limit) {
         List<SearchItem> out = new ArrayList<>();
         Set<String> seenContacts = new HashSet<>();

@@ -80,7 +80,10 @@ public class LearnedRankingTest {
         check("round trip query", back.get(1).queryLower, "notes");
         check("tabs cleaned", new RecentItems.Entry("a\tb", null, null, null, null, null, null).title, "a b");
         for (int i = 0; i < 30; i++) r = RecentItems.push(r, RecentItems.app("App" + i, "p" + i, "u"));
-        check("cap", r.size(), RecentItems.MAX);
+        check("app cap, the file stays", r.size(), RecentItems.MAX + 1);
+        check("file outlives app switches", r.get(r.size() - 1).title, "Notes.pdf");
+        for (int i = 0; i < 30; i++) r = RecentItems.push(r, new RecentItems.Entry("F" + i, "", "File", "", "", "", "u"));
+        check("other rows capped too", r.size(), 2 * RecentItems.MAX);
         check("garbled bullet repaired", RecentItems.decode("a\tx â€¢ y\tFile\t\t\t\tu").get(0).subtitle, "x • y");
 
         if (failures > 0) {

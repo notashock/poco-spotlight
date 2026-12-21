@@ -139,6 +139,13 @@ public final class ContactBook {
         }
     }
 
+    /** The number most recently called from this phone, or null when none is known. */
+    public static Entry lastCalled(List<Entry> all) {
+        Entry last = null;
+        for (Entry e : all) if (e.lastDialed > 0 && (last == null || e.lastDialed > last.lastDialed)) last = e;
+        return last;
+    }
+
     /**
      * Matching people, one Match each, in index order. The shown number is the one the query typed,
      * else the last dialled, else the WhatsApp one.

@@ -40,6 +40,18 @@ public class SearchRankerTest {
         return i;
     }
 
+    private static SearchItem appRow(String title, String badge) {
+        SearchItem i = row(title, badge, 0);
+        i.appPackage = title;
+        return i;
+    }
+
+    private static String titles(List<SearchItem> items) {
+        List<String> t = new ArrayList<>();
+        for (SearchItem i : items) t.add(i.title);
+        return String.join(" ", t);
+    }
+
     private static IndexSnapshot snap(List<AppEntry> apps, List<AppEntry> searchable) {
         return new IndexSnapshot(apps, searchable, null, null, null, null, false);
     }
@@ -172,6 +184,22 @@ public class SearchRankerTest {
         List<SearchItem> onDevice = SearchRanker.onDevice(new SearchRanker.Query("2+3"),
                 snap(many, null), EMPTY, Collections.emptyList());
         check("math first", onDevice.get(0).title, "= 5");
+
+        // Empty search: apps, then contacts and files with at least one of each, never on the lock screen.
+        List<SearchItem> six = new ArrayList<>();
+        for (int i = 1; i <= 6; i++) six.add(appRow("A" + i, "Suggested"));
+        SearchItem c1 = row("C1", "Contact", 0), c2 = row("C2", "Contact", 0), c3 = row("C3", "Contact", 0), c4 = row("C4", "Contact", 0);
+        SearchItem f1 = row("F1", "File", 0), wifi = row("Wi-Fi", "Setting", 0);
+        check("a file among many contacts", titles(SearchRanker.emptyLayout(six, Arrays.asList(c1, c2, c3, f1), false)),
+                "A1 A2 A3 C1 C2 F1");
+        check("only contacts", titles(SearchRanker.emptyLayout(six, Arrays.asList(c1, c2, c3, c4), false)), "A1 A2 A3 C1 C2 C3");
+        check("settings fill the gap", titles(SearchRanker.emptyLayout(six, Arrays.asList(wifi, c1), false)), "A1 A2 A3 A4 Wi-Fi C1");
+        check("nothing recent: apps", titles(SearchRanker.emptyLayout(six, NONE, false)), "A1 A2 A3 A4 A5 A6");
+        check("locked: no contacts or files", titles(SearchRanker.emptyLayout(six, Arrays.asList(c1, f1, wifi), true)),
+                "A1 A2 A3 A4 A5 Wi-Fi");
+        check("no app twice", titles(SearchRanker.emptyLayout(six, Arrays.asList(appRow("A1", "App"), appRow("A5", "App")), false)),
+                "A1 A2 A3 A4 A6 A5");
+        check("few apps", titles(SearchRanker.emptyLayout(six.subList(0, 1), Arrays.asList(c1, f1), false)), "A1 C1 F1");
 
         check("music app offered first", SearchRanker.searchablePriority("com.spotify.music"), 0);
         check("unknown app last", SearchRanker.searchablePriority("com.example.notes"), 10);
