@@ -45,25 +45,36 @@ public class SpotlightApp extends Application {
             @Override
             public void onReceive(Context context, Intent intent) {
                 SearchIndex.invalidateApps(context);
+                SpotlightAccessibilityService.packagesChanged();
                 // An update sends removed+added with EXTRA_REPLACING: not a real install or removal.
-                if (!intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                // The "replaced" that follows is checked, because an update can change the app's name.
+                if (Intent.ACTION_PACKAGE_REPLACED.equals(intent.getAction())
+                        || !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
                     final Context appCtx = context.getApplicationContext();
                     SearchIndex.IO.execute(() -> recordAppChanges(appCtx));
                 }
             }
         }, pkgFilter);
 
-        try {
-            getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true,
-                    new ContentObserver(null) {
-                        @Override
-                        public void onChange(boolean selfChange) {
-                            SearchIndex.invalidateContacts(SpotlightApp.this);
-                        }
-                    });
-        } catch (SecurityException ignored) {
-            // No contacts permission yet: nothing to watch, chat contacts stay empty anyway.
-        }
+        watchContacts(this);
+    }
+
+    private static boolean sWatchingContacts;
+
+    /** Main thread. Starts following contact changes once permission is there; true when this call started it. */
+    static boolean watchContacts(Context context) {
+        if (sWatchingContacts || context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                != PackageManager.PERMISSION_GRANTED) return false;
+        final Context app = context.getApplicationContext();
+        app.getContentResolver().registerContentObserver(ContactsContract.Contacts.CONTENT_URI, true,
+                new ContentObserver(null) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        SearchIndex.invalidateContacts(app);
+                    }
+                });
+        sWatchingContacts = true;
+        return true;
     }
 
     /** Diffs launchable apps against the saved snapshot and appends Installed/Removed lines to the history. */
@@ -85,9 +96,12 @@ public class SpotlightApp extends Application {
                 DebugLog.appendNow(AppChanges.LOG_FILE, stamp + "\tTracking started\t" + now.size() + " apps\t\n");
             } else {
                 StringBuilder sb = new StringBuilder();
-                for (String line : AppChanges.diff(AppChanges.decode(saved), now, stamp)) sb.append(line).append('\n');
-                if (sb.length() == 0) return;
-                DebugLog.appendNow(AppChanges.LOG_FILE, sb.toString());
+                Map<String, String> before = AppChanges.decode(saved);
+                for (String line : AppChanges.diff(before, now, stamp)) sb.append(line).append('\n');
+                Map<String, String> renamed = AppChanges.renamedTitles(before, now);
+                if (sb.length() == 0 && renamed.isEmpty()) return;
+                if (sb.length() > 0) DebugLog.appendNow(AppChanges.LOG_FILE, sb.toString());
+                RemovedApps.forget(ctx, AppChanges.removedTitles(before, now), renamed);
             }
             p.edit().putString(AppChanges.PREF_SNAPSHOT, AppChanges.encode(now)).apply();
         } catch (Throwable t) {

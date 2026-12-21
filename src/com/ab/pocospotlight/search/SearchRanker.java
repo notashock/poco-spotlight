@@ -9,7 +9,6 @@ import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.net.Uri;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -157,11 +156,19 @@ public final class SearchRanker {
             if (s < 0 && !r.queryLower.isEmpty()) s = scoreMatchVariants(r.queryLower, "", q.variants);
             if (s < 0) continue;
             SearchItem item = recentItem(r);
+            if (item != null) item = DeviceSearch.currentRow(r, item, snap.contacts);
             if (item == null) continue;
-            int catWeight = "Contact".equals(item.badge) ? 200 : (400 + i * 5);
-            item.score = computeRankScore(s, catWeight, learned.boost(q.lower, r.titleLower, item.badge));
+            String titleLower = item.title.toLowerCase(Locale.ROOT); // a contact may have a new name
+            if (!titleLower.equals(r.titleLower)) {
+                s = scoreMatchVariants(titleLower, "", q.variants);
+                if (s < 0 || seenKeys.contains(titleLower + "|" + item.badge)) continue;
+            }
+            int catWeight = r.isContact() ? 200 : (400 + i * 5);
+            item.score = computeRankScore(s, catWeight, r.isContact()
+                    ? learned.contactBoost(q.lower, titleLower, DeviceSearch.contactId(item))
+                    : learned.boost(q.lower, titleLower, item.badge));
             out.add(item);
-            seenKeys.add(r.titleLower + "|" + item.badge);
+            seenKeys.add(titleLower + "|" + item.badge);
         }
         return out;
     }
@@ -357,16 +364,10 @@ public final class SearchRanker {
         for (RecentItems.Entry r : SearchMemory.recents()) {
             if (locked && (r.isContact() || r.isFile())) continue;
             SearchItem item = recentItem(r);
-            if (item == null || !seen.add(r.titleLower + "|" + item.badge)) continue;
-            if (r.isContact()) {
-                Uri uri = item.intent.getData();
-                SearchItem full = DeviceSearch.contactRow(snap.contacts, r.title, uri != null ? uri.getLastPathSegment() : null);
-                if (full != null) item = full;
-                anyContact = true;
-            } else if (r.isFile()) {
-                if (!DeviceSearch.fileStillThere(item.intent)) continue;
-                anyFile = true;
-            }
+            if (item != null) item = DeviceSearch.currentRow(r, item, snap.contacts);
+            if (item == null || !seen.add(item.title.toLowerCase(Locale.ROOT) + "|" + item.badge)) continue;
+            anyContact |= r.isContact();
+            anyFile |= r.isFile();
             if (item.subtitle.isEmpty()) item.subtitle = "Recent";
             recents.add(item);
         }
@@ -374,7 +375,7 @@ public final class SearchRanker {
         if (!locked && !anyContact && snap.contacts != null) {
             ContactBook.Entry last = ContactBook.lastCalled(snap.contacts);
             SearchItem item = last == null ? null
-                    : DeviceSearch.contactRow(snap.contacts, last.displayName, String.valueOf(last.contactId));
+                    : DeviceSearch.contactRow(snap.contacts, String.valueOf(last.contactId));
             if (item != null) recents.add(item);
         }
         if (!locked && !anyFile) {

@@ -237,13 +237,15 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         if (r.foreground != null) sCurrentForegroundPkg = r.foreground;
         if (r.timeOfDayApp != null) recordTimeOfDay(r.timeOfDayApp);
         if (r.recentApp != null) recordForegroundAppSwitch(r.recentApp);
+        // Last: it reads the time-of-day and recents data saved above.
+        if (r.foreground != null) SwitchSuggestions.onForeground(this, r.foreground, r.lastApp, r.switchedFrom);
     }
 
     private ForegroundTracker tracker;
 
     private ForegroundTracker tracker() {
         if (tracker == null) {
-            tracker = new ForegroundTracker(getPackageName(), "com.mi.android.globallauncher", new ForegroundTracker.Lookup() {
+            tracker = new ForegroundTracker(getPackageName(), SwitchSuggestions.HOME, new ForegroundTracker.Lookup() {
                 @Override public boolean isActivity(String pkg, String cls) { return isActivityWindow(pkg, cls); }
                 @Override public boolean isLaunchable(String pkg) { return SpotlightAccessibilityService.this.isLaunchable(pkg); }
             });
@@ -268,6 +270,15 @@ public class SpotlightAccessibilityService extends AccessibilityService {
     }
 
     private final Map<String, Boolean> activityWindowCache = new HashMap<>();
+
+    /** Main thread. An app was installed, updated or removed: names and screens may have changed. */
+    static void packagesChanged() {
+        SpotlightAccessibilityService s = sInstance;
+        if (s == null) return;
+        s.appMetaCache.clear();
+        s.launchableCache.clear();
+        s.activityWindowCache.clear();
+    }
 
     private final Map<String, Boolean> launchableCache = new HashMap<>();
 
@@ -295,16 +306,8 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         return isActivity;
     }
 
-    private java.util.Map<String, Integer> timeOfDayUsage = null;
-
     private void recordTimeOfDay(String pkg) {
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        if (timeOfDayUsage == null) {
-            timeOfDayUsage = TimeOfDayUsage.parse(prefs.getString(TimeOfDayUsage.PREF_KEY, ""));
-        }
-        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        TimeOfDayUsage.record(timeOfDayUsage, java.time.LocalDate.now().toEpochDay(), hour, pkg);
-        prefs.edit().putString(TimeOfDayUsage.PREF_KEY, TimeOfDayUsage.serialize(timeOfDayUsage)).apply();
+        UsageHistory.recordOpen(this, pkg);
         TimeAppsWidgetProvider.refresh(this);
     }
 

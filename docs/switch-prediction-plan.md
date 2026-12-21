@@ -1,6 +1,6 @@
 # Upgrade plan: learned app prediction for Quickball, search and the widget
 
-Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phases 3 to 6 are not built.
+Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phase 3 is built and installed: first training read 4,590 app openings (690 pairs) in under half a second, later updates take 6 to 8 ms in the background, and Quickball shows five predicted bubbles. Phases 4 to 6 are not built.
 
 ## Goal
 
@@ -118,7 +118,7 @@ Each candidate app gets four features from 0 to 1. Its score is their weighted s
 - Lock the phone and open search: no contacts or files.
 - Empty search opens as fast as before.
 
-## Phase 3: Quickball with first training from history
+## Phase 3: Quickball with first training from history (built)
 
 **First training, on the phone**
 - On first run, read all usage events Android still has (about 10 days on this phone) and fill the transition counts from them. The app does this itself, so no usage data is packed into the APK.
@@ -153,8 +153,26 @@ Each candidate app gets four features from 0 to 1. Its score is their weighted s
 **Check on the phone**
 - Swipe from an app, from home, twice quickly, on the lock screen, and with accessibility off.
 - After installing, the bubbles use the trained history straight away.
-- Check whether returning to an already open app updates the recents list. The current code appears to skip it in the `FrameLayout` case, which would affect slot 0.
+- Fixed: returning to an already open app now updates the recents list. The old code skipped it, which could put the wrong app in slot 0.
 - Log the snapshot build time, and confirm the swipe only reads it.
+
+## Phase 3b: added, removed, updated and renamed items (built)
+
+The base weights and priorities never change here; only learned counts do.
+
+| | Added | Removed | Updated or renamed |
+|---|---|---|---|
+| **App** | Starts at 0; suggested after it is first opened | Switches, time, frequency, search picks and recents are forgotten at once, and Quickball's bubbles are rebuilt. A reinstall starts fresh | Everything is kept, including search picks if the name changes |
+| **Contact** | No boost until picked | Leaves recents. Its counts belong to its ID, so a new contact with that name does not inherit them | Learned by ID, so a rename keeps the learning; recents show the new name |
+| **File, folder** | No boost until picked | Leaves recents in empty and typed search | Edits keep the learning; a rename starts again |
+
+- `usage/RemovedApps.java` does the forgetting. It runs when the installed apps change, when the app starts, and in the idle job.
+- An app counts as removed only when Android says it is not installed. Updates, disabled apps and failed lookups never erase anything.
+- Contact picks stored by name before this change still count, and move to the ID on the next pick.
+- Contact changes are followed as soon as the contacts permission is given.
+- Limit: if Android gives a contact a new ID (possible after account sync), its learning restarts.
+
+**Still to check on the phone:** remove, reinstall and update an app; rename and delete a contact; a new file showing up in empty search.
 
 ## Phase 4: search
 

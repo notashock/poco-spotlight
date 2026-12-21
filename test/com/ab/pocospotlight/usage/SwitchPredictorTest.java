@@ -25,32 +25,32 @@ public class SwitchPredictorTest {
         List<String> recents = Arrays.asList("a", "b", "c", "d", "e", "f", "g");
 
         // Nothing learned: Quickball shows exactly today's order, without the app on screen.
-        SwitchPredictor.Candidates c = SwitchPredictor.candidates(recents, NONE, "a", NONE, 20000, 9, "a");
+        SwitchPredictor.Candidates c = SwitchPredictor.candidates(recents, NONE, "a", NONE, 20000, 9, Collections.singleton("a"));
         check("app on screen left out", c.apps.contains("a"), false);
         check("no data = recency order", c.bubbles(W, 5), Arrays.asList(0, 1, 2, 3, 4));
         check("second app is most recent", c.apps.get(0), "b");
-        check("nothing at all", SwitchPredictor.candidates(Collections.emptyList(), NONE, null, NONE, 20000, 9, null)
+        check("nothing at all", SwitchPredictor.candidates(Collections.emptyList(), NONE, null, NONE, 20000, 9, Collections.emptySet())
                 .bubbles(W, 5).size(), 0);
 
         // A strong transition brings in an app recency would miss; the previous app stays first.
         Map<String, Integer> t = new HashMap<>();
         for (int i = 0; i < 15; i++) SwitchPredictor.recordTransition(t, "a", "g");
-        c = SwitchPredictor.candidates(recents, t, "a", NONE, 20000, 9, "a");
+        c = SwitchPredictor.candidates(recents, t, "a", NONE, 20000, 9, Collections.singleton("a"));
         check("transition share is smoothed", c.x[c.apps.indexOf("g")][SwitchPredictor.TRANSITION], 0.75);
         check("transition app shown last, rest in recency order", c.bubbles(W, 5), Arrays.asList(0, 1, 2, 3, 5));
         check("from another app it does not count",
-                SwitchPredictor.candidates(recents, t, "b", NONE, 20000, 9, "b").bubbles(W, 5), Arrays.asList(0, 1, 2, 3, 4));
+                SwitchPredictor.candidates(recents, t, "b", NONE, 20000, 9, Collections.singleton("b")).bubbles(W, 5), Arrays.asList(0, 1, 2, 3, 4));
 
         // An app outside the recents can still be suggested.
         SwitchPredictor.recordTransition(t, "z", "new");
         check("transition target is a candidate",
-                SwitchPredictor.candidates(recents, t, "z", NONE, 20000, 9, "z").apps.contains("new"), true);
+                SwitchPredictor.candidates(recents, t, "z", NONE, 20000, 9, Collections.singleton("z")).apps.contains("new"), true);
 
         // Time of day and overall use, scaled to the biggest.
         Map<String, Integer> usage = new HashMap<>();
         usage.put("9|b", 10);
         usage.put("20|c", 10);
-        c = SwitchPredictor.candidates(recents, NONE, "a", usage, 20000, 9, "a");
+        c = SwitchPredictor.candidates(recents, NONE, "a", usage, 20000, 9, Collections.singleton("a"));
         check("used now", c.x[c.apps.indexOf("b")][SwitchPredictor.TIME], 1.0);
         check("used at another hour", c.x[c.apps.indexOf("c")][SwitchPredictor.TIME], 0.0);
         check("overall use", c.x[c.apps.indexOf("c")][SwitchPredictor.FREQUENCY], 1.0);

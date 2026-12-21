@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -30,20 +31,6 @@ public final class SwitchReplay {
 
     private SwitchReplay() {}
 
-    /** One app coming to the front. The same app twice in a row means it was reopened from home. */
-    static final class Switch {
-        final String pkg;
-        final long start;
-        long end;
-        final boolean viaHome;
-
-        Switch(String pkg, long start, boolean viaHome) {
-            this.pkg = pkg;
-            this.start = start;
-            this.viaHome = viaHome;
-        }
-    }
-
     /** What was known just before a switch, and what was opened (chosen = -1: not even a candidate). */
     static final class Case {
         final SwitchPredictor.Candidates c;
@@ -60,43 +47,17 @@ public final class SwitchReplay {
         }
     }
 
-    /** Usage events to switches. Packages that are neither home nor launchable (dialogs, system UI) are ignored. */
-    static List<Switch> switches(List<WellbeingStats.Event> events, String home, Set<String> launchable) {
-        List<Switch> out = new ArrayList<>();
-        Switch cur = null;
-        boolean viaHome = false;
-        for (WellbeingStats.Event e : events) {
-            if (e.type == WellbeingStats.SCREEN_OFF || e.type == WellbeingStats.BG && cur != null && cur.pkg.equals(e.pkg)) {
-                if (cur != null && cur.end == 0) cur.end = e.ts;
-            } else if (e.type == WellbeingStats.FG && e.pkg.equals(home)) {
-                if (cur != null && cur.end == 0) cur.end = e.ts;
-                viaHome = true;
-            } else if (e.type == WellbeingStats.FG && launchable.contains(e.pkg)) {
-                if (cur != null && !viaHome && cur.pkg.equals(e.pkg)) {
-                    cur.end = 0; // another screen of the same app
-                    continue;
-                }
-                if (cur != null && cur.end == 0) cur.end = e.ts;
-                cur = new Switch(e.pkg, e.ts, viaHome);
-                out.add(cur);
-                viaHome = false;
-            }
-        }
-        if (cur != null && cur.end == 0) cur.end = cur.start;
-        return out;
-    }
-
-    static List<Case> cases(List<Switch> switches, ZoneId zone) {
+    static List<Case> cases(List<SwitchPredictor.Switch> switches, ZoneId zone) {
         List<Case> out = new ArrayList<>();
         List<String> recents = new ArrayList<>();
         Map<String, Integer> transitions = new HashMap<>(), live = new HashMap<>(), base = new HashMap<>();
-        Switch prev = null;
-        for (Switch s : switches) {
+        SwitchPredictor.Switch prev = null;
+        for (SwitchPredictor.Switch s : switches) {
             ZonedDateTime t = Instant.ofEpochMilli(s.start).atZone(zone);
             long day = t.toLocalDate().toEpochDay();
             if (prev != null) {
                 Map<String, Integer> usage = TimeOfDayUsage.combine(live, base);
-                String onScreen = s.viaHome ? null : prev.pkg;
+                Set<String> onScreen = s.viaHome ? Collections.emptySet() : Collections.singleton(prev.pkg);
                 SwitchPredictor.Candidates c = SwitchPredictor.candidates(recents, transitions, prev.pkg, usage,
                         day, t.getHour(), onScreen);
                 int timeRank = TimeOfDayUsage.top(usage, day, t.getHour(), 20, null).indexOf(s.pkg);
@@ -217,7 +178,7 @@ public final class SwitchReplay {
     }
 
     public static String report(List<WellbeingStats.Event> events, String home, Set<String> launchable, ZoneId zone) {
-        List<Switch> switches = switches(events, home, launchable);
+        List<SwitchPredictor.Switch> switches = SwitchPredictor.switches(events, home, launchable);
         if (switches.size() < 20) return "Not enough app switches: " + switches.size() + "\n";
         List<Case> all = cases(switches, zone);
         int split = (int) (all.size() * TRAIN_SHARE);

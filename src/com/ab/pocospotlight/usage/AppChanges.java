@@ -46,6 +46,26 @@ public final class AppChanges {
         return out;
     }
 
+    /** Lower-case names of removed apps, except a name another installed app still has. */
+    public static java.util.Set<String> removedTitles(Map<String, String> before, Map<String, String> now) {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (Map.Entry<String, String> e : before.entrySet()) if (!now.containsKey(e.getKey())) out.add(lower(e.getValue()));
+        for (String label : now.values()) out.remove(lower(label));
+        return out;
+    }
+
+    /** Old -> new lower-case name of apps whose name changed in an update (or with the phone's language). */
+    public static Map<String, String> renamedTitles(Map<String, String> before, Map<String, String> now) {
+        Map<String, String> out = new TreeMap<>();
+        for (Map.Entry<String, String> e : before.entrySet()) {
+            String label = now.get(e.getKey());
+            if (label != null && !lower(label).equals(lower(e.getValue()))) out.put(lower(e.getValue()), lower(label));
+        }
+        return out;
+    }
+
+    private static String lower(String label) { return clean(label).toLowerCase(java.util.Locale.ROOT); }
+
     private static String clean(String label) {
         return label == null ? "" : label.replace('\t', ' ').replace('\n', ' ');
     }

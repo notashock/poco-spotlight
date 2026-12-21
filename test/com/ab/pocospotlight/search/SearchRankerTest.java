@@ -201,6 +201,9 @@ public class SearchRankerTest {
                 "A1 A2 A3 A4 A6 A5");
         check("few apps", titles(SearchRanker.emptyLayout(six.subList(0, 1), Arrays.asList(c1, f1), false)), "A1 C1 F1");
 
+        check("folder link to path", DeviceSearch.folderPath("primary:Download/x", "/sd"), "/sd/Download/x");
+        check("folder on another drive: unknown", DeviceSearch.folderPath("primary:storage/AB12/x", "/sd"), null);
+
         check("music app offered first", SearchRanker.searchablePriority("com.spotify.music"), 0);
         check("unknown app last", SearchRanker.searchablePriority("com.example.notes"), 10);
 

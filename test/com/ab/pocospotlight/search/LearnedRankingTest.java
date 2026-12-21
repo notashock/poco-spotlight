@@ -68,6 +68,30 @@ public class LearnedRankingTest {
         check("top in-app", pass.topInApp.get(0), "com.spotify.music");
         check("idle input untouched", hits.size(), 72);
 
+        // Contacts: learned by ID, so a rename keeps it and a new contact with the old name does not inherit it.
+        LearnedRanking byName = LearnedRanking.EMPTY.withPick("rav", "Ravi", "Contact", null, false, "");
+        int nameBoost = byName.contactBoost("rav", "ravi", "7");
+        check("old name-based learning still counts", nameBoost > 0, true);
+        LearnedRanking byId = byName.withMoved("ravi|Contact", "contact#7|Contact").withPick("rav", "contact#7", "Contact", null, false, "");
+        check("moved to the id and grew", byId.contactBoost("rav", "ravi", "7") > nameBoost, true);
+        check("renamed contact keeps learning", byId.contactBoost("rav", "ravi kumar", "7"), byId.contactBoost("rav", "ravi", "7"));
+        check("same name, other contact: nothing", byId.contactBoost("rav", "ravi", "8"), 0);
+
+        // Apps: a removal forgets every trace of that app only; a new name keeps the learning.
+        LearnedRanking apps = LearnedRanking.EMPTY.withPick("ma", "Maps", "App", "com.maps", false, "")
+                .withPick("ma", "Mail", "App", "com.mail", false, "").withPick("ma", "Maps", "File", null, false, "")
+                .withPick("lofi beats", "Search in Tunes", "In-App", "com.tunes", false, "tunes");
+        LearnedRanking gone = apps.without(java.util.Collections.singleton("com.tunes"), java.util.Collections.singleton("maps"));
+        check("removed app forgotten", gone.boost("ma", "maps", "App"), 0);
+        check("file with that name kept", gone.boost("ma", "maps", "File"), apps.boost("ma", "maps", "File"));
+        check("other app kept", gone.boost("ma", "mail", "App"), apps.boost("ma", "mail", "App"));
+        check("search-in learning forgotten", gone.packages().size() + gone.terms.size(), 0);
+        check("nothing removed: same counts", apps.without(java.util.Collections.emptySet(),
+                java.util.Collections.emptySet()).hits.equals(apps.hits), true);
+        LearnedRanking named = apps.withMoved("maps|App", "maps go|App");
+        check("new app name keeps learning", named.boost("ma", "maps go", "App"), apps.boost("ma", "maps", "App"));
+        check("old app name empty", named.boost("ma", "maps", "App"), 0);
+
         // Recents: round trip, dedupe, cap.
         List<RecentItems.Entry> r = new ArrayList<>();
         r = RecentItems.push(r, RecentItems.app("Maps", "com.maps", "intent:#1"));

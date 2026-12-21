@@ -40,6 +40,11 @@ public final class TimeOfDayUsage {
         usage.keySet().removeIf(k -> k.startsWith("day|") && dayOf(k) <= epochDay - KEEP_DAYS);
     }
 
+    /** The app of any key: every key ends in "|package". */
+    static String pkgOf(String key) {
+        return key.substring(key.lastIndexOf('|') + 1);
+    }
+
     private static long dayOf(String dayKey) {
         int bar = dayKey.indexOf('|', 4);
         try {

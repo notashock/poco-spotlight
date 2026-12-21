@@ -919,6 +919,7 @@ public class SpotlightActivity extends Activity {
 
     private void updatePermissionBanners() {
         boolean hasContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        if (SpotlightApp.watchContacts(this)) SearchIndex.invalidateContacts(this); // just allowed: load and follow them
         contactsBanner.setVisibility(hasContacts ? View.GONE : View.VISIBLE);
 
         boolean hasFiles = (Build.VERSION.SDK_INT >= 30)
@@ -1435,6 +1436,12 @@ public class SpotlightActivity extends Activity {
         List<AppEntry> searchable = SearchIndex.snap().searchable;
         if (searchable != null && item.appPackage != null) {
             for (AppEntry a : searchable) if (a.packageName.equals(item.appPackage)) { appTitleLower = a.titleLower; break; }
+        }
+        String contactId = "Contact".equals(item.badge) ? DeviceSearch.contactId(item) : null;
+        if (contactId != null) {
+            SearchMemory.recordContactPick(this, query, item.title, contactId);
+            SearchIndex.dropResults();
+            return;
         }
         SearchMemory.recordPick(this, query, item.title, item.badge != null ? item.badge : "", item.appPackage,
                 SearchRanker.isSlashCommand(query), appTitleLower);

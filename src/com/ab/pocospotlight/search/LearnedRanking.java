@@ -79,6 +79,13 @@ public final class LearnedRanking {
         return boost;
     }
 
+    /** Contacts are learned by ID, so a rename keeps the learning. Older picks were stored by name. */
+    public int contactBoost(String qLower, String nameLower, String contactId) {
+        return Math.max(boost(qLower, contactKey(contactId), "Contact"), boost(qLower, nameLower, "Contact"));
+    }
+
+    static String contactKey(String contactId) { return "contact#" + contactId; }
+
     /** Times this app was picked, plus the idle job's boost: orders suggested apps. */
     public int appPicks(String titleLower) {
         Integer h = hits.get(titleLower + "|App");
@@ -169,6 +176,46 @@ public final class LearnedRanking {
             trim(as);
         }
         return new LearnedRanking(h, as, t, idleAppBoosts, idleInAppRecs);
+    }
+
+    /** Everything learned about oldKey ("name|badge") moves to newKey, added to what is there. */
+    LearnedRanking withMoved(String oldKey, String newKey) {
+        Map<String, Integer> h = new HashMap<>(), as = new HashMap<>();
+        for (Map.Entry<String, Integer> e : hits.entrySet()) {
+            h.merge(e.getKey().equals(oldKey) ? newKey : e.getKey(), e.getValue(), (a, b) -> Math.min(50, a + b));
+        }
+        for (Map.Entry<String, Integer> e : assoc.entrySet()) {
+            String k = e.getKey();
+            if (k.endsWith("=>" + oldKey)) k = k.substring(0, k.length() - oldKey.length()) + newKey;
+            as.merge(k, e.getValue(), (a, b) -> Math.min(20, a + b));
+        }
+        return new LearnedRanking(h, as, terms, idleAppBoosts, idleInAppRecs);
+    }
+
+    /** Without apps that were removed: pkgs by package, titles by lower-case name. */
+    LearnedRanking without(java.util.Set<String> pkgs, java.util.Set<String> titles) {
+        Map<String, Integer> h = new HashMap<>(hits), as = new HashMap<>(assoc), t = new HashMap<>(terms),
+                boosts = new HashMap<>(idleAppBoosts);
+        h.keySet().removeIf(k -> isAppIn(k, titles) || (k.startsWith("inapp:") && pkgs.contains(k.substring(6))));
+        as.keySet().removeIf(k -> isAppIn(k.substring(k.indexOf("=>") + 2), titles));
+        t.keySet().removeIf(k -> pkgs.contains(k.substring(k.indexOf("=>") + 2)));
+        boosts.keySet().removeIf(titles::contains);
+        return new LearnedRanking(h, as, t, boosts, idleInAppRecs);
+    }
+
+    private static boolean isAppIn(String itemKey, java.util.Set<String> titles) {
+        int bar = itemKey.lastIndexOf('|');
+        if (bar < 0) return false;
+        String badge = itemKey.substring(bar + 1);
+        return ("App".equals(badge) || "Suggested".equals(badge)) && titles.contains(itemKey.substring(0, bar));
+    }
+
+    /** Apps learned by package: "Search in" picks and their words. */
+    java.util.Set<String> packages() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (String k : hits.keySet()) if (k.startsWith("inapp:")) out.add(k.substring(6));
+        for (String k : terms.keySet()) out.add(k.substring(k.indexOf("=>") + 2));
+        return out;
     }
 
     /** Keeps the MAX_ENTRIES biggest counts. */

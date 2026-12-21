@@ -96,12 +96,11 @@ public final class SwitchPredictor {
     }
 
     /**
-     * recents: newest first. from: the app being left, may be null. exclude: the app on screen, null on home.
+     * recents: newest first. from: the app being left, may be null. skip: apps to leave out, such as the one on screen.
      * usage: TimeOfDayUsage map (live opens plus usage history).
      */
     public static Candidates candidates(List<String> recents, Map<String, Integer> transitions, String from,
-                                        Map<String, Integer> usage, long epochDay, int hour, String exclude) {
-        Set<String> skip = exclude == null ? Collections.emptySet() : Collections.singleton(exclude);
+                                        Map<String, Integer> usage, long epochDay, int hour, Set<String> skip) {
         Set<String> names = new LinkedHashSet<>();
         for (String r : recents) {
             if (names.size() >= MAX_RECENTS) break;
@@ -142,6 +141,65 @@ public final class SwitchPredictor {
                     Math.log1p(allDay.getOrDefault(app, 0)) / Math.log1p(maxAll)};
         }
         return new Candidates(apps, x, recentCount);
+    }
+
+    /** One app coming to the front. The same app twice in a row means it was reopened from home. */
+    public static final class Switch {
+        final String pkg;
+        final long start;
+        long end;
+        final boolean viaHome;
+
+        Switch(String pkg, long start, boolean viaHome) {
+            this.pkg = pkg;
+            this.start = start;
+            this.viaHome = viaHome;
+        }
+    }
+
+    /** Usage events to switches. Packages that are neither home nor launchable (dialogs, system UI) are ignored. */
+    public static List<Switch> switches(List<WellbeingStats.Event> events, String home, Set<String> launchable) {
+        List<Switch> out = new ArrayList<>();
+        Switch cur = null;
+        boolean viaHome = false;
+        for (WellbeingStats.Event e : events) {
+            if (e.type == WellbeingStats.SCREEN_OFF || e.type == WellbeingStats.BG && cur != null && cur.pkg.equals(e.pkg)) {
+                if (cur != null && cur.end == 0) cur.end = e.ts;
+            } else if (e.type == WellbeingStats.FG && e.pkg.equals(home)) {
+                if (cur != null && cur.end == 0) cur.end = e.ts;
+                viaHome = true;
+            } else if (e.type == WellbeingStats.FG && launchable.contains(e.pkg)) {
+                if (cur != null && !viaHome && cur.pkg.equals(e.pkg)) {
+                    cur.end = 0; // another screen of the same app
+                    continue;
+                }
+                if (cur != null && cur.end == 0) cur.end = e.ts;
+                cur = new Switch(e.pkg, e.ts, viaHome);
+                out.add(cur);
+                viaHome = false;
+            }
+        }
+        if (cur != null && cur.end == 0) cur.end = cur.start;
+        return out;
+    }
+
+    /** Transition counts learned from past switches, oldest first. */
+    public static Map<String, Integer> train(List<Switch> switches) {
+        Map<String, Integer> out = new HashMap<>();
+        String prev = null;
+        for (Switch s : switches) {
+            recordTransition(out, prev, s.pkg);
+            prev = s.pkg;
+        }
+        return out;
+    }
+
+    /** Drops every pair with an app that is not installed; true when something was dropped. */
+    public static boolean dropMissing(Map<String, Integer> transitions, java.util.function.Predicate<String> installed) {
+        return transitions.keySet().removeIf(pair -> {
+            for (String pkg : pair.split("=>")) if (!installed.test(pkg)) return true;
+            return false;
+        });
     }
 
     /** Counts one switch between two different apps. */
