@@ -1,6 +1,6 @@
 # Upgrade plan: learned app prediction for Quickball, search and the widget
 
-Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phase 3 is built and installed: first training read 4,590 app openings (690 pairs) in under half a second, later updates take 6 to 8 ms in the background, and Quickball shows five predicted bubbles. Phases 4 to 6 are not built.
+Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phase 3 is built and installed: first training read 4,590 app openings (690 pairs) in under half a second, later updates take 6 to 8 ms in the background, and Quickball shows five predicted bubbles. Phase 4 is built and unit tested. Phases 5 and 6 are not built.
 
 ## Goal
 
@@ -174,15 +174,15 @@ The base weights and priorities never change here; only learned counts do.
 
 **Still to check on the phone:** remove, reinstall and update an app; rename and delete a contact; a new file showing up in empty search.
 
-## Phase 4: search
+## Phase 4: search (built, on-screen check pending)
 
-**Empty search:** the 3 app rows come from the snapshot when it matches; otherwise from the time-of-day list.
+**Empty search:** the 3 app rows come from the snapshot when it matches; otherwise from the time-of-day list. A snapshot from an earlier hour is still used once, and refreshed in the background.
 
 **Typed search** (`SearchRanker.apps`)
 - Add a `Map<String, Integer>` of package to bonus (0 to 40) into the existing boost, which stays capped at 490.
 - 40 is below the 50-point gap between apps and actions, and below one past pick (up to 78), so your own choices still win.
 - Update the callers: `SearchRanker.onDevice`, `SpotlightActivity.onQueryChanged` and `SearchRankerTest`.
-- Look at the pick counts from Phase 1 first. If more than about 15% of typed picks are not the top result, typed search deserves its own design.
+- The pick counts from Phase 1 only started on 2026-12-22, so they were too few to use before building this. Check them after about a week (debug export, "Search pick positions"): if more than about 15% of typed picks are not the top result, typed search deserves its own design.
 
 **Tests**
 - An exact name still wins with the full bonus on another app; a weaker match never passes a stronger tier; an empty map gives today's order.

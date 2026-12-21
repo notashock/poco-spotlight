@@ -1,6 +1,7 @@
 package com.ab.pocospotlight.usage;
 
 import com.ab.pocospotlight.health.DebugLog;
+import com.ab.pocospotlight.index.SearchIndex;
 import com.ab.pocospotlight.search.RecentItems;
 
 import android.content.Context;
@@ -27,6 +28,8 @@ public final class SwitchSuggestions {
     private static final String KEY_TRANSITIONS = "app_transitions";
     private static final String KEY_TRAINED = "app_transitions_trained";
     private static final int BUBBLES = 5;
+    // Below the 50 points between apps and device actions, and below one earlier pick (78): own choices still win.
+    private static final int MAX_SEARCH_BONUS = 40;
 
     // One thread: switches are learned in the order they happened.
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
@@ -39,11 +42,14 @@ public final class SwitchSuggestions {
         final String foreground;
         final String lastApp;
         final List<String[]> bubbles;
+        final Map<String, Integer> searchBonus;
+        final long hour = epochHour();
 
-        Snapshot(String foreground, String lastApp, List<String[]> bubbles) {
+        Snapshot(String foreground, String lastApp, List<String[]> bubbles, Map<String, Integer> searchBonus) {
             this.foreground = foreground;
             this.lastApp = lastApp;
             this.bubbles = bubbles;
+            this.searchBonus = searchBonus;
         }
     }
 
@@ -59,6 +65,35 @@ public final class SwitchSuggestions {
         return s != null && s.foreground.equals(foreground) && !s.bubbles.isEmpty() ? s.bubbles : null;
     }
 
+    /** For search: likely next apps, best first, each with its rank bonus. Empty when nothing is ready. */
+    public static Map<String, Integer> searchBonus(Context context, String foreground) {
+        Snapshot s = snapshot;
+        if (s == null || !s.foreground.equals(foreground)) return java.util.Collections.emptyMap();
+        if (s.hour != epochHour()) { // same app for a long time: refresh the time of day for the next look
+            Context ctx = context.getApplicationContext();
+            WORKER.execute(() -> rebuild(ctx, s));
+        }
+        return s.searchBonus;
+    }
+
+    private static long epochHour() { return System.currentTimeMillis() / 3_600_000L; }
+
+    /** Worker thread. Same place, fresh data; skipped when a newer switch already replaced it. */
+    private static void rebuild(Context ctx, Snapshot old) {
+        if (snapshot != old) return;
+        try {
+            publish(predict(ctx, old.foreground, old.lastApp));
+        } catch (Throwable t) {
+            snapshot = null;
+            DebugLog.e("usage", "switch prediction failed", t);
+        }
+    }
+
+    private static void publish(Snapshot s) {
+        snapshot = s;
+        SearchIndex.dropResults(); // cached typed results carry the old bonuses
+    }
+
     /** From the accessibility service, on the main thread. foreground may be home; lastApp and switchedFrom may be null. */
     public static void onForeground(Context context, String foreground, String lastApp, String switchedFrom) {
         if (switchedFrom == null && foreground.equals(requested)) return; // another screen of the same app
@@ -68,7 +103,7 @@ public final class SwitchSuggestions {
             try {
                 long t0 = System.nanoTime();
                 learn(ctx, switchedFrom, lastApp);
-                snapshot = new Snapshot(foreground, lastApp, predict(ctx, foreground, lastApp));
+                publish(predict(ctx, foreground, lastApp));
                 android.util.Log.i("SpotlightUsage", "bubbles ready in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
             } catch (Throwable t) {
                 snapshot = null; // Quickball falls back to plain recents
@@ -89,13 +124,7 @@ public final class SwitchSuggestions {
                 prefs.edit().putString(KEY_TRANSITIONS, TimeOfDayUsage.serialize(transitions)).apply();
             }
             Snapshot s = snapshot;
-            if (s == null) return;
-            try {
-                snapshot = new Snapshot(s.foreground, s.lastApp, predict(ctx, s.foreground, s.lastApp));
-            } catch (Throwable t) {
-                snapshot = null;
-                DebugLog.e("usage", "switch prediction failed", t);
-            }
+            if (s != null) rebuild(ctx, s);
         });
     }
 
@@ -123,7 +152,7 @@ public final class SwitchSuggestions {
         prefs.edit().putString(KEY_TRANSITIONS, TimeOfDayUsage.serialize(transitions)).apply();
     }
 
-    private static List<String[]> predict(Context ctx, String foreground, String lastApp) {
+    private static Snapshot predict(Context ctx, String foreground, String lastApp) {
         List<RecentItems.Entry> rows = new ArrayList<>();
         List<String> recents = new ArrayList<>();
         for (RecentItems.Entry r : RecentItems.decode(
@@ -150,7 +179,10 @@ public final class SwitchSuggestions {
                 if (row != null) out.add(row);
                 else complete = !skip.add(pkg); // uninstalled: pick again without it
             }
-            if (complete) return out;
+            if (complete) {
+                return new Snapshot(foreground, lastApp, out, c.bonuses(SwitchPredictor.weightsFor(
+                        SwitchPredictor.baseWeights(), SwitchPredictor.EMPTY_SEARCH), MAX_SEARCH_BONUS));
+            }
         }
     }
 

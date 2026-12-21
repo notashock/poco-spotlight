@@ -91,6 +91,11 @@ public class SwitchPredictorTest {
         for (int i = 0; i < 2000; i++) w = PairwiseRanker.update(w, start, top, new double[0][], 0.2, 0.005);
         check("pulled back to the start", Math.abs(w[1] - start[1]) < 0.01, true);
 
+        SwitchPredictor.Candidates three = new SwitchPredictor.Candidates(java.util.Arrays.asList("low", "none", "best"),
+                new double[][]{{0.5, 0, 0, 0}, {0, 0, 0, 0}, {1, 0, 0, 0}}, 0);
+        check("search bonus: best first, in proportion", three.bonuses(new double[]{2, 3, 1, 1}, 40).toString(),
+                "{best=40, low=20, none=0}");
+
         if (failures > 0) {
             System.out.println(failures + " check(s) failed");
             System.exit(1);

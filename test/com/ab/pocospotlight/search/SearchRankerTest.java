@@ -52,6 +52,8 @@ public class SearchRankerTest {
         return String.join(" ", t);
     }
 
+    private static final java.util.Map<String, Integer> NO_BONUS = Collections.emptyMap();
+
     private static IndexSnapshot snap(List<AppEntry> apps, List<AppEntry> searchable) {
         return new IndexSnapshot(apps, searchable, null, null, null, null, false);
     }
@@ -80,9 +82,22 @@ public class SearchRankerTest {
             likesPhonePe = likesPhonePe.withPick("phone", "PhonePe", "App", "com.phonepe.app", false, "phonepe");
         }
         SearchRanker.Query phoneQ = new SearchRanker.Query("phone");
-        List<SearchItem> ranked = rank("phone", SearchRanker.apps(phoneQ, phones, likesPhonePe), NONE, NONE, null, likesPhonePe);
+        List<SearchItem> ranked = rank("phone", SearchRanker.apps(phoneQ, phones, likesPhonePe, NO_BONUS), NONE, NONE, null, likesPhonePe);
         check("exact name first", ranked.get(0).title, "Phone");
         check("learned favourite still shown", ranked.get(1).title, "PhonePe");
+
+        // Predicted apps move up among equal matches only.
+        List<SearchItem> plain = SearchRanker.apps(phoneQ, phones, EMPTY, NO_BONUS);
+        java.util.Map<String, Integer> bonus = new java.util.HashMap<>();
+        for (AppEntry p : phones) if (!p.titleLower.equals("phone")) bonus.put(p.packageName, 40);
+        List<SearchItem> lifted = SearchRanker.apps(phoneQ, phones, EMPTY, bonus);
+        for (int i = 0; i < plain.size(); i++) {
+            boolean exact = plain.get(i).title.equals("Phone");
+            check("bonus for " + plain.get(i).title, plain.get(i).score - lifted.get(i).score, exact ? 0 : 40);
+        }
+        check("exact name beats a full bonus", rank("phone", lifted, NONE, NONE, null, EMPTY).get(0).title, "Phone");
+        check("a full bonus never lifts a weaker match past a stronger one",
+                SearchMatcher.computeRankScore(2, 100, 40) > SearchMatcher.computeRankScore(1, 100, 0), true);
 
         // Nothing on the device matched and no "Search in" apps: empty, no lone web row.
         check("no match -> empty", rank("zzqx", NONE, NONE, NONE, null, EMPTY).size(), 0);
@@ -91,7 +106,7 @@ public class SearchRankerTest {
         List<AppEntry> many = new ArrayList<>();
         for (int i = 1; i <= 20; i++) many.add(app("App " + i, "pkg.app" + i));
         SearchRanker.Query appQ = new SearchRanker.Query("app");
-        ranked = rank("app", SearchRanker.apps(appQ, many, EMPTY), NONE, NONE, null, EMPTY);
+        ranked = rank("app", SearchRanker.apps(appQ, many, EMPTY, NO_BONUS), NONE, NONE, null, EMPTY);
         check("capped + web", ranked.size(), SearchRanker.MAX_RESULTS + 1);
         SearchItem web = first(ranked, "Web");
         check("one web row", count(ranked, "Web"), 1);
@@ -100,7 +115,7 @@ public class SearchRankerTest {
         check("short query web score", web.score, 999);
 
         // "open x": apps only, no web row. Long queries lift the web row.
-        ranked = rank("open phone", SearchRanker.apps(new SearchRanker.Query("open phone"), phones, EMPTY),
+        ranked = rank("open phone", SearchRanker.apps(new SearchRanker.Query("open phone"), phones, EMPTY, NO_BONUS),
                 NONE, NONE, null, EMPTY);
         check("open: no web row", count(ranked, "Web"), 0);
         ranked = rank("best pizza near me", Collections.singletonList(row("Pizza notes", "Recent", 1400)),
@@ -182,7 +197,7 @@ public class SearchRankerTest {
 
         // Math answers come first.
         List<SearchItem> onDevice = SearchRanker.onDevice(new SearchRanker.Query("2+3"),
-                snap(many, null), EMPTY, Collections.emptyList());
+                snap(many, null), EMPTY, Collections.emptyList(), NO_BONUS);
         check("math first", onDevice.get(0).title, "= 5");
 
         // Empty search: apps, then contacts and files with at least one of each, never on the lock screen.

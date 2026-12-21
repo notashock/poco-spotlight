@@ -968,7 +968,8 @@ public class SpotlightActivity extends Activity {
 
         // Stage 1 (instant, UI thread): commands, then everything held in memory.
         if (q.open) {
-            inMemoryResults.addAll(SearchRanker.apps(q, SearchIndex.snap().apps, SearchMemory.learned()));
+            inMemoryResults.addAll(SearchRanker.apps(q, SearchIndex.snap().apps, SearchMemory.learned(),
+                    SearchRanker.predicted(this)));
             isFetchingIo = false;
             rebuildAndRender(q);
             return;
@@ -978,7 +979,7 @@ public class SpotlightActivity extends Activity {
             rebuildAndRender(q);
             return;
         }
-        inMemoryResults.addAll(SearchRanker.onDevice(q));
+        inMemoryResults.addAll(SearchRanker.onDevice(this, q));
 
         final boolean hasContactsPerm = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
         List<ContactBook.Entry> memContacts = SearchIndex.snap().contacts;

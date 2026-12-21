@@ -66,6 +66,18 @@ public final class SwitchPredictor {
             return order.size() > n ? new ArrayList<>(order.subList(0, n)) : order;
         }
 
+        /** Every candidate, best first, with a bonus from max (the best) down to 0 in proportion to its score. */
+        public Map<String, Integer> bonuses(double[] w, int max) {
+            Map<String, Integer> out = new java.util.LinkedHashMap<>();
+            double best = 0;
+            for (int i : top(w, x.length, -1)) {
+                double s = score(w, x[i]);
+                best = Math.max(best, s);
+                out.put(apps.get(i), best > 0 ? (int) Math.round(max * s / best) : 0);
+            }
+            return out;
+        }
+
         /** Same answer as top(w, n, skip).contains(i), without sorting. */
         boolean inTop(double[] w, int n, int skip, int i) {
             if (i == skip) return false;
