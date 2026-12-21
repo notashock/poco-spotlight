@@ -147,6 +147,8 @@ public final class DebugLog {
         sb.append("\n=== Health and restarts ===\n").append(AppHealth.summary(ctx)).append('\n')
           .append(readFile(AppHealth.LOG_FILE)).append('\n');
         sb.append("\n=== Search pick positions (0 = best match) ===\n").append(com.ab.pocospotlight.search.SearchMemory.pickPositions(ctx)).append('\n');
+        sb.append("\n=== Next-app prediction (openings predicted, last ").append(PredictionScore.KEEP_DAYS).append(" days) ===\n")
+          .append(SwitchSuggestions.metricsText(ctx)).append('\n');
         sb.append("\n=== App changes ===\n").append(readFile(AppChanges.LOG_FILE)).append('\n');
         sb.append("\n=== Crashes ===\n").append(readFile(CRASH_FILE)).append('\n');
         sb.append("\n=== Diagnostic log ===\n").append(readFile(LOG_FILE)).append('\n');

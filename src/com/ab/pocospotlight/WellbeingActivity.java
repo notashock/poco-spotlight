@@ -93,6 +93,7 @@ public class WellbeingActivity extends Activity {
     public static final String EXTRA_TAB = "tab";
     private int tab;
     private int infoSeq;
+    private final Set<String> openSections = new HashSet<>(); // App info cards the user expanded
     private ScrollView scroll;
     private TextView titleView, tabUsage, tabInfo;
     private LinearLayout usagePane, infoPane;
@@ -732,7 +733,7 @@ public class WellbeingActivity extends Activity {
         tab = t;
         styleTabs();
         titleView.setText(t == 0 ? "Digital Wellbeing" : "App info");
-        subtitle.setText(t == 0 ? dayTitle(selected) : "Index, health, app history and logs");
+        subtitle.setText(t == 0 ? dayTitle(selected) : "Version, prediction model, health and logs");
         View in = t == 0 ? usagePane : infoPane;
         View out = t == 0 ? infoPane : usagePane;
         out.animate().cancel();
@@ -748,9 +749,14 @@ public class WellbeingActivity extends Activity {
 
     /** Everything the App info tab shows, read off the main thread. */
     private static final class Info {
-        String apps, contacts, files, version;
+        String apps, contacts, files, version, updated = "";
         final List<String[]> index = new ArrayList<>();
         final List<String[]> health = new ArrayList<>();
+        final List<String[]> access = new ArrayList<>();
+        final List<String[]> accuracy = new ArrayList<>();
+        final List<String[]> learned = new ArrayList<>();
+        int measured;
+        boolean predicted; // suggested holds the model's ranking, not just this hour's usual apps
         final List<String[]> suggested = new ArrayList<>();
         List<String> restarts, changes, optimizer, diag;
     }
@@ -800,15 +806,16 @@ public class WellbeingActivity extends Activity {
         PackageManager pm = ctx.getPackageManager();
         try {
             android.content.pm.PackageInfo pi = pm.getPackageInfo(ctx.getPackageName(), 0);
-            in.version = pi.versionName + " (" + pi.versionCode + ")";
+            in.version = "Version " + pi.versionName + " (build " + pi.versionCode + ")";
+            in.updated = "Installed " + new java.text.SimpleDateFormat("d MMM yyyy, HH:mm", Locale.getDefault())
+                    .format(new java.util.Date(pi.lastUpdateTime));
         } catch (Exception e) {
-            in.version = "?";
+            in.version = "Version unknown";
         }
         long last = AppHealth.lastRestartAt(ctx);
         long[] mem = AppHealth.phoneMemory(ctx);
         String listeners = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
         long now = System.currentTimeMillis();
-        in.health.add(new String[]{"Version", in.version});
         in.health.add(new String[]{"Phone memory free", mem[0] + " of " + mem[1] + " MB"});
         in.health.add(new String[]{"Phone running for", AppHealth.ago(now - AppHealth.phoneUptimeMs())});
         in.health.add(new String[]{"Auto restart when", "free memory < " + AppHealth.FREE_MEM_MIN_PCT + "% or up "
@@ -816,22 +823,36 @@ public class WellbeingActivity extends Activity {
         in.health.add(new String[]{"Last phone restart", last == 0 ? "Never" : AppHealth.ago(last) + " ago"});
         in.health.add(new String[]{"App memory", AppHealth.pssMb() + " MB"});
         in.health.add(new String[]{"App running for", AppHealth.ago(now - AppHealth.appUptimeMs())});
-        in.health.add(new String[]{"Accessibility", SpotlightAccessibilityService.isEnabled() ? "On" : "Off"});
-        in.health.add(new String[]{"Notification access",
+        in.access.add(new String[]{"Accessibility", SpotlightAccessibilityService.isEnabled() ? "On" : "Off"});
+        in.access.add(new String[]{"Notification access",
                 listeners != null && listeners.contains(ctx.getPackageName() + "/") ? "On" : "Off"});
-        in.health.add(new String[]{"Usage access", UsageHistory.hasAccess(ctx) ? "On" : "Off"});
-        in.health.add(new String[]{"Display over apps", Settings.canDrawOverlays(ctx) ? "On" : "Off"});
+        in.access.add(new String[]{"Usage access", UsageHistory.hasAccess(ctx) ? "On" : "Off"});
+        in.access.add(new String[]{"Display over apps", Settings.canDrawOverlays(ctx) ? "On" : "Off"});
 
-        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
-        Map<String, Integer> scored = TimeOfDayUsage.scored(UsageHistory.load(ctx), LocalDate.now().toEpochDay(),
-                hour, 10, java.util.Collections.singleton(ctx.getPackageName()));
-        for (Map.Entry<String, Integer> e : scored.entrySet()) {
+        long today = LocalDate.now().toEpochDay();
+        SwitchSuggestions.Metrics model = SwitchSuggestions.metrics(ctx);
+        for (PredictionScore.Place p : PredictionScore.Place.values()) {
+            int[] t = PredictionScore.total(model.scores, today, p);
+            in.measured = Math.max(in.measured, t[1]);
+            in.accuracy.add(new String[]{p.label, t[1] == 0 ? "-" : Math.round(100f * t[0] / t[1]) + "%",
+                    Math.round(p.tested) + "%", Math.round(p.before) + "%"});
+        }
+        in.learned.add(new String[]{"App pairs learned", String.valueOf(model.pairs)});
+        in.learned.add(new String[]{"Trained from history", model.trained ? "Yes" : "Not yet"});
+        in.learned.add(new String[]{"Last prediction took", model.lastMs < 0 ? "-" : model.lastMs + " ms, in the background"});
+
+        in.predicted = !model.next.isEmpty();
+        Map<String, Integer> next = in.predicted ? model.next : TimeOfDayUsage.scored(UsageHistory.load(ctx), today,
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), 10,
+                java.util.Collections.singleton(ctx.getPackageName()));
+        for (Map.Entry<String, Integer> e : next.entrySet()) {
+            if (in.suggested.size() == 10) break;
             String label = e.getKey();
             try {
                 label = pm.getApplicationLabel(pm.getApplicationInfo(e.getKey(), 0)).toString();
             } catch (Exception ignored) {
             }
-            in.suggested.add(new String[]{label, e.getValue() == 0 ? "all-day pick" : String.valueOf(e.getValue())});
+            in.suggested.add(new String[]{label, !in.predicted && e.getValue() == 0 ? "all-day pick" : String.valueOf(e.getValue())});
         }
 
         in.restarts = tail(DebugLog.readFile(AppHealth.LOG_FILE), 12);
@@ -872,6 +893,8 @@ public class WellbeingActivity extends Activity {
     private void bindInfo(Info in, boolean animate) {
         infoPane.removeAllViews();
 
+        infoPane.addView(versionCard(in), cardLp());
+
         LinearLayout tiles = new LinearLayout(this);
         String[][] t = {{"Apps indexed", in.apps}, {"Contacts", in.contacts}, {"Files", in.files}};
         int[] ic = {R.drawable.ic_launch, R.drawable.ic_contact, R.drawable.ic_folder};
@@ -882,17 +905,26 @@ public class WellbeingActivity extends Activity {
         }
         infoPane.addView(tiles, cardLp());
 
-        LinearLayout idx = card();
-        idx.addView(cardTitle("Search index"));
-        idx.addView(table(new String[]{"Item", "Value"}, new float[]{0.36f, 0.64f}, in.index, "Nothing indexed yet"));
-        infoPane.addView(idx, cardLp());
+        infoPane.addView(modelCard(in), cardLp());
+
+        LinearLayout sug = card();
+        sug.addView(cardTitle("Likely next apps"));
+        TextView note = text(13, cText2, false);
+        note.setText(in.predicted ? "The model's ranking for the home screen. 100 is its strongest pick."
+                : "Your usual apps at this hour, until the first prediction is ready");
+        note.setPadding(0, dp(2), 0, dp(4));
+        sug.addView(note);
+        List<String[]> sRows = new ArrayList<>();
+        for (int i = 0; i < in.suggested.size(); i++) {
+            sRows.add(new String[]{String.valueOf(i + 1), in.suggested.get(i)[0], in.suggested.get(i)[1]});
+        }
+        sug.addView(table(new String[]{"#", "App", "Score"}, new float[]{0.1f, 0.6f, 0.3f}, sRows,
+                "Not enough app use recorded yet"));
+        infoPane.addView(sug, cardLp());
 
         LinearLayout health = card();
         health.addView(cardTitle("Health"));
         health.addView(table(new String[]{"Check", "Value"}, new float[]{0.42f, 0.58f}, in.health, ""));
-        health.addView(sectionLabel("Restart log"));
-        health.addView(table(new String[]{"Time", "Event"}, new float[]{0.3f, 0.7f}, splitLog(in.restarts, "  "),
-                "No restarts yet"));
         health.addView(button("Restart phone now", v -> new android.app.AlertDialog.Builder(this)
                 .setTitle("Restart phone?")
                 .setMessage("Spotlight opens the power menu and taps Restart. Unsaved work in other apps may be lost.")
@@ -909,22 +941,16 @@ public class WellbeingActivity extends Activity {
                 .show()));
         infoPane.addView(health, cardLp());
 
-        LinearLayout sug = card();
-        sug.addView(cardTitle("Suggested right now"));
-        TextView note = text(13, cText2, false);
-        note.setText("Score from your opens at this hour and the hours around it");
-        note.setPadding(0, dp(2), 0, dp(4));
-        sug.addView(note);
-        List<String[]> sRows = new ArrayList<>();
-        for (int i = 0; i < in.suggested.size(); i++) {
-            sRows.add(new String[]{String.valueOf(i + 1), in.suggested.get(i)[0], in.suggested.get(i)[1]});
-        }
-        sug.addView(table(new String[]{"#", "App", "Score"}, new float[]{0.1f, 0.6f, 0.3f}, sRows,
-                "Not enough app use recorded yet"));
-        infoPane.addView(sug, cardLp());
+        LinearLayout access = card();
+        access.addView(cardTitle("Permissions"));
+        access.addView(table(new String[]{"Access", "Status"}, new float[]{0.7f, 0.3f}, in.access, ""));
+        infoPane.addView(access, cardLp());
 
-        LinearLayout hist = card();
-        hist.addView(cardTitle("App history"));
+        infoPane.addView(section("Search index", table(new String[]{"Item", "Value"}, new float[]{0.36f, 0.64f},
+                in.index, "Nothing indexed yet")), cardLp());
+        infoPane.addView(section("Restart log", table(new String[]{"Time", "Event"}, new float[]{0.3f, 0.7f},
+                splitLog(in.restarts, "  "), "No restarts yet")), cardLp());
+
         List<String[]> hRows = new ArrayList<>();
         for (String line : in.changes) {
             String[] f = line.split("\t", -1);
@@ -932,12 +958,9 @@ public class WellbeingActivity extends Activity {
             String when = f[0].length() > 5 ? f[0].substring(5) : f[0]; // drop the year
             hRows.add(new String[]{when, f[1], f[3].isEmpty() ? f[2] : f[2] + "\n" + f[3]});
         }
-        hist.addView(table(new String[]{"Date", "Change", "App"}, new float[]{0.3f, 0.24f, 0.46f}, hRows,
-                "No installs or removals recorded yet"));
-        infoPane.addView(hist, cardLp());
+        infoPane.addView(section("App history", table(new String[]{"Date", "Change", "App"},
+                new float[]{0.3f, 0.24f, 0.46f}, hRows, "No installs or removals recorded yet")), cardLp());
 
-        LinearLayout opt = card();
-        opt.addView(cardTitle("Idle optimizer"));
         List<String[]> oRows = new ArrayList<>();
         for (String l : in.optimizer) { // "[2026-12-18 03:12:01] (idle/night) hits:..."
             int close = l.indexOf(']');
@@ -945,11 +968,11 @@ public class WellbeingActivity extends Activity {
                     ? new String[]{l.substring(6, Math.min(close, 17)), l.substring(close + 1).trim()}
                     : new String[]{"", l});
         }
-        opt.addView(table(new String[]{"Time", "Result"}, new float[]{0.3f, 0.7f}, oRows, "No idle runs yet"));
-        infoPane.addView(opt, cardLp());
+        infoPane.addView(section("Idle optimizer", table(new String[]{"Time", "Result"}, new float[]{0.3f, 0.7f},
+                oRows, "No idle runs yet")), cardLp());
 
-        LinearLayout diag = card();
-        diag.addView(cardTitle("Debug log"));
+        LinearLayout diag = new LinearLayout(this);
+        diag.setOrientation(LinearLayout.VERTICAL);
         diag.addView(table(new String[]{"Time", "Event"}, new float[]{0.3f, 0.7f}, splitLog(in.diag, " "), "Empty"));
         diag.addView(button("Export full log", v -> {
             final Context app = getApplicationContext();
@@ -960,7 +983,7 @@ public class WellbeingActivity extends Activity {
                         ? "Debug log " + where : "Debug log saved: " + where, Toast.LENGTH_LONG).show());
             });
         }));
-        infoPane.addView(diag, cardLp());
+        infoPane.addView(section("Debug log", diag), cardLp());
 
         if (!animate) return;
         for (int i = 0; i < infoPane.getChildCount(); i++) {
@@ -970,6 +993,102 @@ public class WellbeingActivity extends Activity {
             v.animate().alpha(1f).translationY(0f).setStartDelay(35L * i).setDuration(380)
                     .setInterpolator(EMPHASIZED).start();
         }
+    }
+
+    private View versionCard(Info in) {
+        LinearLayout c = card();
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        ilp.rightMargin = dp(16);
+        c.addView(icon, ilp);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.addView(cardTitle(getString(R.string.app_name)));
+        TextView v = text(14, cText2, false);
+        v.setText(in.version);
+        v.setPadding(0, dp(2), 0, 0);
+        words.addView(v);
+        if (!in.updated.isEmpty()) {
+            TextView u = text(12.5f, cText3, false);
+            u.setText(in.updated);
+            u.setPadding(0, dp(2), 0, 0);
+            words.addView(u);
+        }
+        c.addView(words, new LinearLayout.LayoutParams(0, -2, 1f));
+        return c;
+    }
+
+    /** How well the next-app prediction does, what it has learned, and the weights it uses. */
+    private View modelCard(Info in) {
+        LinearLayout c = card();
+        c.addView(cardTitle("Prediction model"));
+        TextView note = text(13, cText2, false);
+        note.setText("How often the app you opened was already among those predicted. "
+                + (in.measured == 0 ? "Live results appear as you switch apps."
+                : "Live: up to " + in.measured + " openings on this phone in the last " + PredictionScore.KEEP_DAYS + " days."));
+        note.setPadding(0, dp(2), 0, dp(4));
+        c.addView(note);
+        c.addView(table(new String[]{"Place", "Live", "Test", "Before"}, new float[]{0.38f, 0.17f, 0.22f, 0.23f},
+                in.accuracy, ""));
+        TextView foot = text(12, cText3, false);
+        foot.setText("Test: the model on 9.6 days of past use. Before: the old rule on the same days.");
+        foot.setPadding(dp(2), dp(6), 0, 0);
+        c.addView(foot);
+
+        c.addView(sectionLabel("Learning"));
+        c.addView(table(new String[]{"Item", "Value"}, new float[]{0.5f, 0.5f}, in.learned, ""));
+
+        c.addView(sectionLabel("Weights"));
+        String[] signals = {"Recently used", "Follows last app", "Time of day", "Overall use"};
+        double[] base = SwitchPredictor.baseWeights();
+        double[][] places = {SwitchPredictor.QUICKBALL, SwitchPredictor.EMPTY_SEARCH, SwitchPredictor.WIDGET};
+        List<String[]> rows = new ArrayList<>();
+        for (int i = 0; i < signals.length; i++) {
+            String[] row = new String[places.length + 1];
+            row[0] = signals[i];
+            for (int k = 0; k < places.length; k++) {
+                row[k + 1] = String.format(Locale.US, "%.2f", SwitchPredictor.weightsFor(base, places[k])[i]);
+            }
+            rows.add(row);
+        }
+        c.addView(table(new String[]{"Signal", "Ball", "Search", "Widget"}, new float[]{0.38f, 0.17f, 0.22f, 0.23f}, rows, ""));
+        return c;
+    }
+
+    /** A card that opens and closes on a tap on its title. Closed at first; stays as left when the tab refreshes. */
+    private View section(String title, View body) {
+        LinearLayout c = card();
+        c.setPadding(0, 0, 0, 0);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(20), dp(16), dp(16), dp(16));
+        head.setBackground(ripple(0, 26, true));
+        head.addView(cardTitle(title), new LinearLayout.LayoutParams(0, -2, 1f));
+        ImageView arrow = new ImageView(this);
+        arrow.setImageResource(R.drawable.ic_expand_more);
+        arrow.setImageTintList(ColorStateList.valueOf(cText2));
+        head.addView(arrow, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        c.addView(head);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), 0, dp(20), dp(20));
+        box.addView(body);
+        c.addView(box);
+        boolean open = openSections.contains(title);
+        box.setVisibility(open ? View.VISIBLE : View.GONE);
+        arrow.setRotation(open ? 180 : 0);
+        head.setContentDescription(title + (open ? ", expanded" : ", collapsed"));
+        head.setOnClickListener(v -> {
+            boolean show = !openSections.remove(title);
+            if (show) openSections.add(title);
+            box.setVisibility(show ? View.VISIBLE : View.GONE);
+            arrow.animate().rotation(show ? 180 : 0).setDuration(220).setInterpolator(EMPHASIZED).start();
+            head.setContentDescription(title + (show ? ", expanded" : ", collapsed"));
+        });
+        return c;
     }
 
     /**
@@ -1025,8 +1144,13 @@ public class WellbeingActivity extends Activity {
             c.setText(header ? v.toUpperCase(Locale.getDefault()) : v);
             if (header) c.setLetterSpacing(0.06f);
             if (!header && (v.equals("On") || v.equals("Off"))) c.setTextColor(v.equals("On") ? cAccent : cText3);
-            c.setGravity(lastCol && weights.length == 3 ? Gravity.END : Gravity.START);
-            c.setPadding(i == 0 ? dp(2) : dp(6), 0, lastCol ? dp(2) : dp(6), 0);
+            boolean numbers = weights.length == 4 && i > 0;
+            if (numbers) {
+                c.setSingleLine(true);
+                c.setLetterSpacing(0); // short columns: room for large font sizes
+            }
+            c.setGravity(numbers || lastCol && weights.length == 3 ? Gravity.END : Gravity.START);
+            c.setPadding(i == 0 ? dp(2) : dp(numbers ? 2 : 6), 0, lastCol ? dp(2) : dp(6), 0);
             r.addView(c, new LinearLayout.LayoutParams(0, -2, weights[i]));
         }
         return r;
