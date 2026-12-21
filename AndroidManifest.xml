@@ -150,6 +150,26 @@
                 android:resource="@xml/time_apps_widget_info" />
         </receiver>
 
+        <activity
+            android:name=".AwayTimeActivity"
+            android:exported="false"
+            android:label="@string/away_time_widget_name"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.ab.pocospotlight.awaytime"
+            android:theme="@style/AwayTimeTheme" />
+
+        <receiver
+            android:name=".AwayTimeWidgetProvider"
+            android:exported="true"
+            android:label="@string/away_time_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/away_time_widget_info" />
+        </receiver>
+
         <receiver
             android:name=".SpotlightWidgetProvider"
             android:exported="true"

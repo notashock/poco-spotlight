@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the widget picker: what AwayTimeWidgetProvider.needle draws at about 4 PM -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="300dp"
+    android:height="30dp"
+    android:viewportWidth="1000"
+    android:viewportHeight="100">
+    <path
+        android:fillColor="#66000000"
+        android:pathData="M0,12 h3 v16 h-3 z M249,12 h3 v16 h-3 z M498,12 h3 v16 h-3 z M748,12 h3 v16 h-3 z M997,12 h3 v16 h-3 z" />
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M561,42 h3 v54 h-3 z" />
+</vector>

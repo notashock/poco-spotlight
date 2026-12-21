@@ -4,6 +4,7 @@ Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso
 
 ## Features
 - **5×1 Minimal Espresso Clock Widget**: Bold sans-serif-black system clock, date (EEE, d MMM), and time-of-day greeting (Good Morning / Good Afternoon / Good Evening / Good Night). Tapping the widget opens Spotlight Search.
+- **Away Time Widget**: How long you have been away from the phone since 6 AM, after the Nothing OS 5 widget. The bar runs from 6 AM to midnight and fills with time away; the needle is the time now. Resizes from 4×2 down to 2×2; tapping it shows the week. Needs Usage access.
 - **Spotlight Search Overlay**:
   - **Priority Hierarchy**: Apps → Contacts → Deep System Settings → Recent-folder & Storage Files → Google Web Fallback.
   - **Smart Matching**: Partial/fuzzy subsequence matching, separator-agnostic multi-word matching (e.g. "offer letter" matches hclofferletter), and number ↔ word cross-matching (1 ↔ one).
@@ -25,7 +26,8 @@ src/com/ab/pocospotlight/
 ├── QuickballService                            floating ball with the swipe-to-switch app arc
 ├── MediaListenerService                        now-playing state for the search screen and clock widget
 ├── IdleIndexOptimizerService                   idle-time index upkeep and the automatic restart check
-├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider   home-screen widgets
+├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider, AwayTimeWidgetProvider   home-screen widgets
+├── AwayTimeActivity                           a week of time away from the phone, opened from its widget
 ├── SpotlightApp, SpotlightFileProvider         app startup, file sharing for search results
 ├── search/    ranking, matching, learned picks, recents; result rows (AppEntry, ActionEntry, SettingEntry, SearchItem)
 ├── index/     the search index and its SQLite database, sync, files, contacts

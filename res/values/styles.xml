@@ -16,4 +16,12 @@
         <item name="android:colorControlHighlight">@color/sp_fg_22</item>
         <item name="android:windowAnimationStyle">@android:style/Animation.Activity</item>
     </style>
+    <style name="AwayTimeTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
 </resources>

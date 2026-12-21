@@ -2,6 +2,7 @@ package com.ab.pocospotlight.usage;
 
 import com.ab.pocospotlight.QuickballService;
 import com.ab.pocospotlight.SpotlightAccessibilityService;
+import com.ab.pocospotlight.AwayTimeWidgetProvider;
 import com.ab.pocospotlight.TimeAppsWidgetProvider;
 import com.ab.pocospotlight.health.DebugLog;
 import com.ab.pocospotlight.index.SearchIndex;
@@ -113,6 +114,7 @@ public final class SwitchSuggestions {
         if (HOME.equals(s.foreground)) {
             home = s;
             TimeAppsWidgetProvider.refresh(ctx);
+            SearchIndex.IO.execute(() -> AwayTimeWidgetProvider.refresh(ctx)); // reads events: keep it off this thread
         }
     }
 
