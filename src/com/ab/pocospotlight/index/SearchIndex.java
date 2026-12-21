@@ -275,7 +275,7 @@ public final class SearchIndex {
         list.add(new ActionEntry("Optimizer Logs", "View idle self-cleaner & LLM logs", ActionEntry.ACT_OPTIMIZER_LOGS));
         list.add(new ActionEntry("Quickball", "Floating edge button for 1-tap Spotlight (toggle)", ActionEntry.ACT_QUICKBALL));
         list.add(new ActionEntry("Digital Wellbeing", "Screen time, unlocks and app opens", ActionEntry.ACT_WELLBEING));
-        list.add(new ActionEntry("Spotlight App Info", "Index stats, health, restarts, app history and logs", ActionEntry.ACT_APP_INFO));
+        list.add(new ActionEntry("Spotlight App Info", "Version, prediction model, index, health and logs", ActionEntry.ACT_APP_INFO));
         list.add(new ActionEntry("Local Search Index", "Instant file search from an on-device index (toggle)", ActionEntry.ACT_LOCAL_INDEX));
         list.add(new ActionEntry("Export Debug Log", "Save a diagnostics file to Downloads", ActionEntry.ACT_EXPORT_LOG));
         return list;

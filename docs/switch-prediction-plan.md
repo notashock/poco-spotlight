@@ -208,11 +208,21 @@ After about two weeks of use, copy the usage events again and rerun `SwitchRepla
 - If retuned base weights beat the current ones by 2 points or more on average, update the base weights. Leave the priorities alone.
 - If pairwise learning beats fixed weights by 2 points or more, add it, saving only the base weights in a versioned pref that falls back to the defaults if damaged.
 
+## Live metrics (App info)
+
+At each app opening, the prediction made just before is compared with the app that was opened. App info shows the share that was predicted, next to the replay results above.
+
+- `usage/PredictionScore.java` counts openings and hits per day for each place and keeps 14 days, without app names. It uses the replay's rules: the widget is judged only from the home screen, the others only when a different app is opened.
+- It only measures. Predictions, base weights and priorities never read it.
+- It runs on the background thread, after the new prediction is ready.
+- **Worked example:** Quickball's five were A, B, C, D, E and you open D: 1 hit of 1. Then you open Z: 1 hit of 2, so 50%.
+- Difference from the replay: these are your openings since the update, however the app was opened, so a few days are needed before the numbers settle. They do not replace the Phase 6 replay.
+
 ## Storage and rollback
 
-- New prefs in `spotlight_prefs`: `search_pick_positions` (Phase 1) and `app_transitions` (Phase 3). Existing keys keep their format.
+- New prefs in `spotlight_prefs`: `search_pick_positions` (Phase 1), `app_transitions` (Phase 3) and `prediction_scores` (live metrics). Existing keys keep their format.
 - An older APK ignores the new keys. It would trim the longer recents list from Phase 2 back to 15 rows.
-- Usage data never leaves the phone, apart from the copy made over USB for the replay. The debug export adds only the search pick counts.
+- Usage data never leaves the phone, apart from the copy made over USB for the replay. The debug export adds only the search pick counts and the live metrics, both without app names.
 
 ## Risks
 

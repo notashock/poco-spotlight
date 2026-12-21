@@ -30,6 +30,7 @@ public final class SwitchSuggestions {
     private static final String PREFS = "spotlight_prefs";
     private static final String KEY_TRANSITIONS = "app_transitions";
     private static final String KEY_TRAINED = "app_transitions_trained";
+    private static final String KEY_SCORES = "prediction_scores";
     private static final int BUBBLES = 5;
     // Below the 50 points between apps and device actions, and below one earlier pick (78): own choices still win.
     private static final int MAX_SEARCH_BONUS = 40;
@@ -46,11 +47,11 @@ public final class SwitchSuggestions {
         final String lastApp;
         final List<String[]> bubbles;
         final Map<String, Integer> searchBonus;
-        final List<String> widgetApps; // best first
+        final Map<String, Integer> widgetApps; // best first, each with its score as a share of the best (100)
         final long hour = epochHour();
 
         Snapshot(String foreground, String lastApp, List<String[]> bubbles, Map<String, Integer> searchBonus,
-                 List<String> widgetApps) {
+                 Map<String, Integer> widgetApps) {
             this.foreground = foreground;
             this.lastApp = lastApp;
             this.bubbles = bubbles;
@@ -61,6 +62,7 @@ public final class SwitchSuggestions {
 
     private static volatile Snapshot snapshot;
     private static volatile Snapshot home; // the last one made on the home screen, where the widget is
+    private static volatile long lastMs = -1;        // how long the latest prediction took
     private static String requested;                 // main thread only
     private static Map<String, Integer> transitions; // worker thread only
 
@@ -91,7 +93,42 @@ public final class SwitchSuggestions {
             Context ctx = context.getApplicationContext();
             WORKER.execute(() -> rebuild(ctx, h));
         }
-        return h.widgetApps;
+        return new ArrayList<>(h.widgetApps.keySet());
+    }
+
+    /** What the App info screen shows about the model. Counts and settings only. */
+    public static final class Metrics {
+        public Map<String, Integer> scores; // for PredictionScore.total
+        public int pairs;                   // app pairs learned
+        public boolean trained;             // the first training from the usage history is done
+        public long lastMs = -1;            // time the latest prediction took, -1 = none yet
+        public Map<String, Integer> next;   // the latest home screen prediction, best first; empty = none
+    }
+
+    /** Any thread. Reads saved data only, so it never waits for or delays a prediction. */
+    public static Metrics metrics(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Metrics m = new Metrics();
+        m.scores = TimeOfDayUsage.parse(prefs.getString(KEY_SCORES, ""));
+        m.pairs = TimeOfDayUsage.parse(prefs.getString(KEY_TRANSITIONS, "")).size();
+        m.trained = prefs.getBoolean(KEY_TRAINED, false);
+        m.lastMs = lastMs;
+        Snapshot h = home;
+        m.next = h != null && SpotlightAccessibilityService.isEnabled() ? h.widgetApps : java.util.Collections.emptyMap();
+        return m;
+    }
+
+    /** For the debug export: one line per place. */
+    public static String metricsText(Context ctx) {
+        Metrics m = metrics(ctx);
+        StringBuilder sb = new StringBuilder("pairs ").append(m.pairs).append(", trained ").append(m.trained)
+                .append(", last prediction ").append(m.lastMs).append(" ms\n");
+        long today = java.time.LocalDate.now().toEpochDay();
+        for (PredictionScore.Place p : PredictionScore.Place.values()) {
+            int[] t = PredictionScore.total(m.scores, today, p);
+            sb.append(p.label).append(": ").append(t[0]).append(" of ").append(t[1]).append('\n');
+        }
+        return sb.toString();
     }
 
     private static long epochHour() { return System.currentTimeMillis() / 3_600_000L; }
@@ -124,14 +161,31 @@ public final class SwitchSuggestions {
         WORKER.execute(() -> {
             try {
                 long t0 = System.nanoTime();
+                Snapshot before = snapshot;
                 learn(ctx, switchedFrom, lastApp);
                 publish(ctx, predict(ctx, foreground, lastApp));
-                android.util.Log.i("SpotlightUsage", "bubbles ready in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+                lastMs = (System.nanoTime() - t0) / 1_000_000;
+                android.util.Log.i("SpotlightUsage", "bubbles ready in " + lastMs + " ms");
+                score(ctx, before, foreground, lastApp, switchedFrom); // last: the new prediction is already out
             } catch (Throwable t) {
                 snapshot = null; // Quickball falls back to plain recents
                 DebugLog.e("usage", "switch prediction failed", t);
             }
         });
+    }
+
+    /** Worker thread. Checks what was predicted before this switch against the app that was opened. */
+    private static void score(Context ctx, Snapshot before, String foreground, String lastApp, String switchedFrom) {
+        if (before == null || !foreground.equals(lastApp)) return; // nothing predicted, or not an app (home)
+        boolean fromHome = HOME.equals(before.foreground), reopened = switchedFrom == null;
+        if (reopened && !fromHome) return;
+        List<String> bubbles = new ArrayList<>();
+        for (String[] row : before.bubbles) bubbles.add(row[2]);
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Map<String, Integer> scores = TimeOfDayUsage.parse(prefs.getString(KEY_SCORES, ""));
+        PredictionScore.record(scores, java.time.LocalDate.now().toEpochDay(), foreground, fromHome, reopened,
+                bubbles, new ArrayList<>(before.searchBonus.keySet()), new ArrayList<>(before.widgetApps.keySet()));
+        prefs.edit().putString(KEY_SCORES, TimeOfDayUsage.serialize(scores)).apply();
     }
 
     /** Forgets switches to or from apps that were uninstalled, and takes them out of the ready bubbles. */
@@ -208,8 +262,8 @@ public final class SwitchSuggestions {
             if (complete) {
                 return new Snapshot(foreground, lastApp, out, c.bonuses(SwitchPredictor.weightsFor(
                         SwitchPredictor.baseWeights(), SwitchPredictor.EMPTY_SEARCH), MAX_SEARCH_BONUS),
-                        new ArrayList<>(c.bonuses(SwitchPredictor.weightsFor(
-                                SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET), 0).keySet()));
+                        c.bonuses(SwitchPredictor.weightsFor(
+                                SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET), 100));
             }
         }
     }
