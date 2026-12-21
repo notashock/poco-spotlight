@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToLongFunction;
 
 /**
  * Digital-wellbeing numbers from a stream of foreground events: screen time, app opens, unlocks,
@@ -20,6 +21,13 @@ public final class WellbeingStats {
     public static final int FG = 1, BG = 2, SCREEN_OFF = 3, UNLOCK = 4;
     /** A lost "paused" event must not count as hours of use. */
     public static final long MAX_SESSION_MS = 3 * 3_600_000L;
+
+    /** Night use runs from 11 PM to 5 AM and belongs to the day it ends on, so last night shows under today. */
+    private static final long NIGHT_BEFORE_MS = 3_600_000L, NIGHT_AFTER_MS = 5 * 3_600_000L;
+    /** An app opened and left with less use than this is a quick check. */
+    public static final long QUICK_MS = 60_000L;
+    /** Smaller differences from the usual are noise, not a change in behaviour. */
+    private static final long MIN_CHANGE_MS = 10 * 60_000L;
 
     public static final class Event {
         final int type;
@@ -53,6 +61,12 @@ public final class WellbeingStats {
         public int opens;
         public long longestMs;
         String longestPkg;
+        /** Use from 11 PM the evening before to 5 AM. */
+        public long nightMs;
+        /** Apps opened and left within a minute of use. */
+        public int quickChecks;
+        /** Time from midnight to the first use after 5 AM, or -1. */
+        public long firstUseMs = -1;
         public final long[] hourly = new long[24];
         public final Map<String, App> apps = new HashMap<>();
 
@@ -84,6 +98,22 @@ public final class WellbeingStats {
             for (int h = 0; h < 24; h++) if (hourly[h] > 0 && (best < 0 || hourly[h] > hourly[best])) best = h;
             return best;
         }
+
+        /** Screen time per unlock, or -1 without unlocks. */
+        public long perUnlockMs() {
+            return unlocks > 0 ? totalMs / unlocks : -1;
+        }
+    }
+
+    /** The app used most above its usual on one day. */
+    public static final class Change {
+        public final String pkg;
+        public final long extraMs;
+
+        Change(String pkg, long extraMs) {
+            this.pkg = pkg;
+            this.extraMs = extraMs;
+        }
     }
 
     /**
@@ -96,11 +126,21 @@ public final class WellbeingStats {
         for (int i = 0; i < n; i++) days[i] = new Day(dayStarts[i]);
         String fg = null;      // counted app in front
         long fgStart = 0;
+        Day visitDay = null;   // day of the current app visit, null when no counted app is being visited
+        long visitMs = 0;      // use in that visit; moving between screens of one app continues it
         String lastFront = null; // any app in front, to tell a new open from moving between screens of one app
         for (Event e : events) {
             switch (e.type) {
                 case FG:
-                    if (fg != null) addSession(days, dayStarts, fg, fgStart, e.ts, zone);
+                    if (fg != null) {
+                        addSession(days, dayStarts, fg, fgStart, e.ts, zone);
+                        visitMs += e.ts - fgStart;
+                    }
+                    if (e.pkg == null || !e.pkg.equals(lastFront)) {
+                        if (visitDay != null && visitMs < QUICK_MS) visitDay.quickChecks++;
+                        visitDay = null;
+                        visitMs = 0;
+                    }
                     boolean counted = e.pkg != null && !skip.contains(e.pkg);
                     if (counted && !e.pkg.equals(lastFront)) {
                         Day d = dayOf(days, dayStarts, e.ts);
@@ -108,6 +148,7 @@ public final class WellbeingStats {
                             d.opens++;
                             d.app(e.pkg).opens++;
                         }
+                        visitDay = d;
                     }
                     lastFront = e.pkg;
                     fg = counted ? e.pkg : null;
@@ -116,11 +157,18 @@ public final class WellbeingStats {
                 case BG:
                     if (fg != null && fg.equals(e.pkg)) {
                         addSession(days, dayStarts, fg, fgStart, e.ts, zone);
+                        visitMs += e.ts - fgStart;
                         fg = null;
                     }
                     break;
                 case SCREEN_OFF:
-                    if (fg != null) addSession(days, dayStarts, fg, fgStart, e.ts, zone);
+                    if (fg != null) {
+                        addSession(days, dayStarts, fg, fgStart, e.ts, zone);
+                        visitMs += e.ts - fgStart;
+                    }
+                    if (visitDay != null && visitMs < QUICK_MS) visitDay.quickChecks++;
+                    visitDay = null;
+                    visitMs = 0;
                     fg = null;
                     lastFront = null;
                     break;
@@ -145,6 +193,10 @@ public final class WellbeingStats {
         end = Math.min(end, start + MAX_SESSION_MS);
         if (end <= start) return;
         for (int i = 0; i < days.length; i++) {
+            long night = Math.min(end, dayStarts[i] + NIGHT_AFTER_MS) - Math.max(start, dayStarts[i] - NIGHT_BEFORE_MS);
+            if (night > 0) days[i].nightMs += night;
+            long first = Math.max(start, dayStarts[i] + NIGHT_AFTER_MS);
+            if (days[i].firstUseMs < 0 && first < Math.min(end, dayStarts[i + 1])) days[i].firstUseMs = first - dayStarts[i];
             long s = Math.max(start, dayStarts[i]);
             long e = Math.min(end, dayStarts[i + 1]);
             if (e <= s) continue;
@@ -170,6 +222,51 @@ public final class WellbeingStats {
                 t += chunk;
             }
         }
+    }
+
+    /** Days that count towards the average: they had use and are over, so not today (always last). */
+    public static int fullDaysUsed(Day[] days) {
+        int n = 0;
+        for (int i = 0; i < days.length - 1; i++) if (days[i].totalMs > 0) n++;
+        return n;
+    }
+
+    /** Average screen time per full day with use, or 0 before the first one. */
+    public static long averageMs(Day[] days) {
+        long sum = 0;
+        for (int i = 0; i < days.length - 1; i++) sum += days[i].totalMs;
+        int n = fullDaysUsed(days);
+        return n > 0 ? sum / n : 0;
+    }
+
+    /** Usual value of one stat: its average over the full days with use; values below 0 mean "none" and are left out. */
+    public static long usual(Day[] days, ToLongFunction<Day> stat) {
+        long sum = 0;
+        int n = 0;
+        for (int i = 0; i < days.length - 1; i++) {
+            long v = days[i].totalMs > 0 ? stat.applyAsLong(days[i]) : -1;
+            if (v < 0) continue;
+            sum += v;
+            n++;
+        }
+        return n > 0 ? Math.round(sum / (double) n) : -1;
+    }
+
+    /** The app furthest above its own average over the full days, or null when nothing stands out. */
+    public static Change biggestIncrease(Day[] days, int day) {
+        int n = fullDaysUsed(days);
+        if (n == 0) return null;
+        Change best = null;
+        for (App a : days[day].apps.values()) {
+            long sum = 0;
+            for (int i = 0; i < days.length - 1; i++) {
+                App o = days[i].apps.get(a.pkg);
+                if (o != null) sum += o.ms;
+            }
+            long extra = a.ms - sum / n;
+            if (extra >= MIN_CHANGE_MS && (best == null || extra > best.extraMs)) best = new Change(a.pkg, extra);
+        }
+        return best;
     }
 
     /** "<1m", "42m", "3h", "3h 5m". */
