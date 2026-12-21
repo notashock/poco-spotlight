@@ -45,6 +45,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -55,6 +56,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.IntFunction;
+import java.util.function.LongFunction;
+import java.util.function.ToLongFunction;
 
 /**
  * Digital Wellbeing dashboard: screen time, unlocks, app opens and longest session for each of the
@@ -101,8 +104,11 @@ public class WellbeingActivity extends Activity {
     private LinearLayout dashboard;
     private RingView ring;
     private LinearLayout legend;
+    private TextView averageValue, averageSub;
     private TextView unlocksValue, opensValue, longestValue;
-    private long shownUnlocks, shownOpens, shownLongest;
+    private long shownAverage, shownUnlocks, shownOpens, shownLongest;
+    private HabitRow nightRow, quickRow, perUnlockRow, firstUseRow;
+    private TextView changeText;
     private BarsView hourly, weekly;
     private TextView hourlySub, weeklySub;
     private LinearLayout list;
@@ -301,12 +307,20 @@ public class WellbeingActivity extends Activity {
             legend.addView(t);
         }
 
+        int fullDays = WellbeingStats.fullDaysUsed(days);
+        long avg = WellbeingStats.averageMs(days);
+        if (fullDays > 0) countUp(averageValue, shownAverage, avg, true);
+        else averageValue.setText("–");
+        averageSub.setText(fullDays == 0 ? "Ready after one full day"
+                : fullDays == 1 ? "From 1 full day" : "Per day, over " + fullDays + " full days");
+        shownAverage = avg;
         countUp(unlocksValue, shownUnlocks, day.unlocks, false);
         countUp(opensValue, shownOpens, day.opens, false);
         countUp(longestValue, shownLongest, day.longestMs, true);
         shownUnlocks = day.unlocks;
         shownOpens = day.opens;
         shownLongest = day.longestMs;
+        bindHabits();
 
         float[] hv = new float[24];
         for (int h = 0; h < 24; h++) hv[h] = day.hourly[h];
@@ -315,38 +329,38 @@ public class WellbeingActivity extends Activity {
         hourlySub.setText(peak < 0 ? "No activity" : "Most active around " + hourLabel(peak, true));
 
         float[] wv = new float[DAYS];
-        long sum = 0;
-        int withData = 0;
-        for (int i = 0; i < DAYS; i++) {
-            wv[i] = days[i].totalMs;
-            if (days[i].totalMs > 0) {
-                sum += days[i].totalMs;
-                withData++;
-            }
-        }
-        long avg = withData > 0 ? sum / withData : 0;
+        for (int i = 0; i < DAYS; i++) wv[i] = days[i].totalMs;
         weekly.setSelected(selected);
-        weekly.setAverage(avg, withData > 1 ? "avg" : null);
+        weekly.setAverage(avg, fullDays > 0 ? "avg" : null);
         weekly.setValues(wv, true);
-        weeklySub.setText(withData > 0 ? "Daily average " + WellbeingStats.formatDuration(avg) : "No data yet");
+        weeklySub.setText(fullDays > 0 ? "Daily average " + WellbeingStats.formatDuration(avg) : "No full day yet");
 
         bindList(morph);
     }
 
     private String comparison(WellbeingStats.Day day) {
-        long sum = 0;
-        int n = 0;
-        for (int i = 0; i < DAYS; i++) {
-            if (i == selected || days[i].totalMs == 0) continue;
-            sum += days[i].totalMs;
-            n++;
-        }
-        if (n == 0 || day.totalMs == 0) return "";
-        long avg = sum / n;
-        if (avg == 0) return "";
+        long avg = WellbeingStats.averageMs(days);
+        if (avg == 0 || day.totalMs == 0) return "";
         int pct = Math.round((day.totalMs - avg) * 100f / avg);
         if (Math.abs(pct) < 3) return "About your usual";
         return Math.abs(pct) + (pct > 0 ? "% above" : "% below") + " your average";
+    }
+
+    private void bindHabits() {
+        nightRow.bind("11 PM to 5 AM", d -> d.nightMs, WellbeingStats::formatDuration);
+        quickRow.bind("Apps left within 1 min", d -> d.quickChecks, String::valueOf);
+        perUnlockRow.bind("Screen time ÷ unlocks", WellbeingStats.Day::perUnlockMs, WellbeingStats::formatDuration);
+        firstUseRow.bind("After 5 AM", d -> d.firstUseMs, this::clockTime);
+        WellbeingStats.Change c = WellbeingStats.biggestIncrease(days, selected);
+        changeText.setText(c == null ? "No app is well above its usual time"
+                : label(c.pkg) + ": " + WellbeingStats.formatDuration(c.extraMs) + " more than usual");
+    }
+
+    /** Time since midnight in the phone's 12 or 24 hour style. */
+    private String clockTime(long sinceMidnight) {
+        LocalTime t = LocalTime.ofSecondOfDay(Math.min(86_399, sinceMidnight / 1000));
+        return t.format(DateTimeFormatter.ofPattern(
+                android.text.format.DateFormat.is24HourFormat(this) ? "HH:mm" : "h:mm a", Locale.getDefault()));
     }
 
     private void bindList(boolean animate) {
@@ -501,6 +515,8 @@ public class WellbeingActivity extends Activity {
         hero.addView(legend);
         dashboard.addView(hero, cardLp());
 
+        dashboard.addView(buildAverageCard(), cardLp());
+
         // Stat tiles.
         LinearLayout tiles = new LinearLayout(this);
         unlocksValue = new TextView(this);
@@ -510,6 +526,18 @@ public class WellbeingActivity extends Activity {
         tiles.addView(tile(R.drawable.ic_launch, "App opens", opensValue), tileLp(1));
         tiles.addView(tile(R.drawable.ic_timer, "Longest session", longestValue), tileLp(2));
         dashboard.addView(tiles, cardLp());
+
+        // Habits: each stat for the selected day against the usual, with the 7-day pattern.
+        LinearLayout habits = card();
+        habits.addView(cardTitle("Your habits"));
+        nightRow = new HabitRow(habits, "Night use", true);
+        quickRow = new HabitRow(habits, "Quick checks", true);
+        perUnlockRow = new HabitRow(habits, "Time per unlock", true);
+        firstUseRow = new HabitRow(habits, "First use", false); // a clock time has no meaningful bar height
+        changeText = text(14, cText, true);
+        changeText.setPadding(0, dp(16), 0, 0);
+        habits.addView(changeText);
+        dashboard.addView(habits, cardLp());
 
         // Hourly chart.
         LinearLayout hourCard = card();
@@ -1025,9 +1053,31 @@ public class WellbeingActivity extends Activity {
     }
 
 
-    private View tile(int icon, String label, TextView value) {
+    /** The phone's average screen time per day; the same for every selected day. */
+    private View buildAverageCard() {
         LinearLayout c = card();
-        c.setPadding(dp(14), dp(16), dp(14), dp(16));
+        c.setOrientation(LinearLayout.HORIZONTAL);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(14), dp(16), dp(18), dp(16));
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        badgeLp.rightMargin = dp(14);
+        c.addView(badge(R.drawable.ic_insights), badgeLp);
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        TextView l = text(15, cText, true);
+        l.setText("Average screen time");
+        labels.addView(l);
+        averageSub = text(12, cText2, false);
+        labels.addView(averageSub);
+        c.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        averageValue = text(22, cText, true);
+        averageValue.setSingleLine(true);
+        averageValue.setPadding(dp(12), 0, 0, 0);
+        c.addView(averageValue);
+        return c;
+    }
+
+    private View badge(int icon) {
         FrameLayout badge = new FrameLayout(this);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
@@ -1037,7 +1087,13 @@ public class WellbeingActivity extends Activity {
         iv.setImageResource(icon);
         iv.setImageTintList(ColorStateList.valueOf(cAccent));
         badge.addView(iv, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
-        c.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        return badge;
+    }
+
+    private View tile(int icon, String label, TextView value) {
+        LinearLayout c = card();
+        c.setPadding(dp(14), dp(16), dp(14), dp(16));
+        c.addView(badge(icon), new LinearLayout.LayoutParams(dp(38), dp(38)));
         value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         value.setTextColor(cText);
         value.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1057,6 +1113,79 @@ public class WellbeingActivity extends Activity {
         lp.leftMargin = i == 0 ? 0 : dp(6);
         lp.rightMargin = i == 2 ? 0 : dp(6);
         return lp;
+    }
+
+    /** One habit: name and usual on the left, last 7 days as small bars, the selected day's value on the right. */
+    private final class HabitRow {
+        final TextView sub, value;
+        final MiniBars bars;
+
+        HabitRow(LinearLayout parent, String name, boolean withBars) {
+            LinearLayout r = new LinearLayout(WellbeingActivity.this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, dp(14), 0, 0);
+            LinearLayout left = new LinearLayout(WellbeingActivity.this);
+            left.setOrientation(LinearLayout.VERTICAL);
+            TextView n = text(15, cText, false);
+            n.setText(name);
+            left.addView(n);
+            sub = text(12, cText2, false);
+            left.addView(sub);
+            r.addView(left, new LinearLayout.LayoutParams(0, -2, 1f));
+            bars = withBars ? new MiniBars(WellbeingActivity.this) : null;
+            if (withBars) r.addView(bars, new LinearLayout.LayoutParams(dp(60), dp(28)));
+            value = text(16, cText, true);
+            value.setSingleLine(true);
+            value.setGravity(Gravity.END);
+            value.setMinWidth(dp(72));
+            r.addView(value);
+            parent.addView(r);
+        }
+
+        /** Values below 0 mean "none that day". */
+        void bind(String what, ToLongFunction<WellbeingStats.Day> stat, LongFunction<String> format) {
+            long v = stat.applyAsLong(days[selected]);
+            long usual = WellbeingStats.usual(days, stat);
+            value.setText(v < 0 ? "–" : format.apply(v));
+            sub.setText(usual < 0 ? what : what + "\nUsual " + format.apply(usual));
+            if (bars == null) return;
+            long[] all = new long[DAYS];
+            for (int i = 0; i < DAYS; i++) all[i] = Math.max(0, stat.applyAsLong(days[i]));
+            bars.set(all, selected);
+        }
+    }
+
+    private final class MiniBars extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private long[] values = new long[0];
+        private int highlight;
+
+        MiniBars(Context c) {
+            super(c);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); // the row's text says the numbers
+        }
+
+        void set(long[] v, int selectedIndex) {
+            values = v;
+            highlight = selectedIndex;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            long max = 1;
+            for (long v : values) max = Math.max(max, v);
+            float slot = getWidth() / (float) Math.max(1, values.length);
+            float w = slot * 0.6f;
+            for (int i = 0; i < values.length; i++) {
+                float h = Math.max(dp(2), getHeight() * (values[i] / (float) max));
+                float x = i * slot + (slot - w) / 2;
+                rect.set(x, getHeight() - h, x + w, getHeight());
+                paint.setColor(i == highlight ? cAccent : cOther);
+                canvas.drawRoundRect(rect, dp(2), dp(2), paint);
+            }
+        }
     }
 
     private View legendRow(int color, String name, long ms) {
