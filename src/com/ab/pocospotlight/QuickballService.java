@@ -1,5 +1,6 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.usage.SwitchSuggestions;
 import com.ab.pocospotlight.search.*;
 import com.ab.pocospotlight.health.*;
 
@@ -820,8 +821,10 @@ public class QuickballService extends Service {
     }
 
     private List<String[]> loadTop5Recents() {
-        List<String[]> out = new ArrayList<>();
         String currentFg = SpotlightAccessibilityService.getCurrentForegroundPkg();
+        List<String[]> predicted = SwitchSuggestions.bubbles(currentFg);
+        if (predicted != null) return predicted;
+        List<String[]> out = new ArrayList<>();
         for (RecentItems.Entry r : RecentItems.decode(prefs.getString(RecentItems.PREF_KEY, ""))) {
             if (r.intentUri.isEmpty() || !r.isApp() || r.appPackage.equals(currentFg)) continue;
             out.add(new String[]{r.title, r.badge, r.appPackage, r.intentUri});

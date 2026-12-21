@@ -17,6 +17,7 @@ public final class SearchMemory {
 
     public static final String PREFS_NAME = "spotlight_prefs";
     private static final String KEY_RECENT_FOLDERS = "recent_folders";
+    private static final String KEY_PICK_POSITIONS = "search_pick_positions";
     private static final int MAX_RECENT_FOLDERS = 10;
 
     private static volatile LearnedRanking sLearned;
@@ -63,14 +64,64 @@ public final class SearchMemory {
                                         String appPackage, boolean slashCommand, String appTitleLower) {
         refreshIdleLayer(ctx);
         LearnedRanking before = learned();
-        LearnedRanking after = before.withPick(query, title, badge, appPackage, slashCommand, appTitleLower);
+        save(ctx, before, before.withPick(query, title, badge, appPackage, slashCommand, appTitleLower));
+    }
+
+    /** A picked contact is learned by ID; what was learned under its name moves there first. */
+    public static synchronized void recordContactPick(Context ctx, String query, String name, String contactId) {
+        refreshIdleLayer(ctx);
+        LearnedRanking before = learned();
+        String key = LearnedRanking.contactKey(contactId);
+        save(ctx, before, before.withMoved(name.toLowerCase(java.util.Locale.ROOT) + "|Contact", key + "|Contact")
+                .withPick(query, key, "Contact", null, false, ""));
+    }
+
+    public static synchronized java.util.Set<String> learnedPackages(Context ctx) {
+        refreshIdleLayer(ctx);
+        return learned().packages();
+    }
+
+    /** Drops removed apps from what was learned and from recents; renamed (old -> new name) keep their learning. */
+    public static synchronized void forgetApps(Context ctx, java.util.Set<String> pkgs, java.util.Set<String> titles,
+                                               java.util.Map<String, String> renamed) {
+        refreshIdleLayer(ctx);
+        LearnedRanking before = learned(), after = before.without(pkgs, titles);
+        for (java.util.Map.Entry<String, String> e : renamed.entrySet()) {
+            for (String badge : new String[]{"|App", "|Suggested"}) {
+                after = after.withMoved(e.getKey() + badge, e.getValue() + badge);
+            }
+        }
+        save(ctx, before, after);
+        List<RecentItems.Entry> list = new ArrayList<>(
+                RecentItems.decode(prefs(ctx).getString(RecentItems.PREF_KEY, "")));
+        if (list.removeIf(r -> pkgs.contains(r.appPackage))) {
+            sRecents = list;
+            prefs(ctx).edit().putString(RecentItems.PREF_KEY, RecentItems.encode(list)).apply();
+        }
+    }
+
+    private static void save(Context ctx, LearnedRanking before, LearnedRanking after) {
         if (after == before) return;
         sLearned = after;
         SharedPreferences.Editor ed = prefs(ctx).edit();
         if (!after.hits.equals(before.hits)) ed.putString(LearnedRanking.KEY_HITS, TimeOfDayUsage.serialize(after.hits));
         if (!after.assoc.equals(before.assoc)) ed.putString(LearnedRanking.KEY_ASSOC, TimeOfDayUsage.serialize(after.assoc));
         if (!after.terms.equals(before.terms)) ed.putString(LearnedRanking.KEY_TERMS, TimeOfDayUsage.serialize(after.terms));
+        if (!after.idleAppBoosts.equals(before.idleAppBoosts)) {
+            ed.putString(LearnedRanking.KEY_IDLE_APP_BOOSTS, TimeOfDayUsage.serialize(after.idleAppBoosts));
+        }
         ed.apply();
+    }
+
+    /** Counts which row a typed search was answered from (0 = best match), for the debug export. */
+    public static synchronized void recordPosition(Context ctx, int position) {
+        java.util.Map<String, Integer> counts = TimeOfDayUsage.parse(prefs(ctx).getString(KEY_PICK_POSITIONS, ""));
+        counts.merge(position >= 5 ? "5+" : String.valueOf(position), 1, Integer::sum);
+        prefs(ctx).edit().putString(KEY_PICK_POSITIONS, TimeOfDayUsage.serialize(counts)).apply();
+    }
+
+    public static String pickPositions(Context ctx) {
+        return new java.util.TreeMap<>(TimeOfDayUsage.parse(prefs(ctx).getString(KEY_PICK_POSITIONS, ""))).toString();
     }
 
     // ---- recently opened ----

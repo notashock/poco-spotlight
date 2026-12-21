@@ -305,6 +305,9 @@ public class SpotlightActivity extends Activity {
         // Accessibility service also writes recent_items; reload so its entries show and aren't overwritten.
         SearchMemory.reloadRecents(this);
         SearchIndex.dropResults();
+        // Locked with search still open: redraw, so contact and file rows are not left on the lock screen.
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (currentQuery.isEmpty() && km != null && km.isKeyguardLocked()) showEmptySuggestions();
         if (SearchIndex.snap().contacts == null) {
             IO_EXECUTOR.execute(() -> SearchIndex.buildMissing(getApplicationContext()));
         }
@@ -916,6 +919,7 @@ public class SpotlightActivity extends Activity {
 
     private void updatePermissionBanners() {
         boolean hasContacts = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
+        if (SpotlightApp.watchContacts(this)) SearchIndex.invalidateContacts(this); // just allowed: load and follow them
         contactsBanner.setVisibility(hasContacts ? View.GONE : View.VISIBLE);
 
         boolean hasFiles = (Build.VERSION.SDK_INT >= 30)
@@ -964,7 +968,8 @@ public class SpotlightActivity extends Activity {
 
         // Stage 1 (instant, UI thread): commands, then everything held in memory.
         if (q.open) {
-            inMemoryResults.addAll(SearchRanker.apps(q, SearchIndex.snap().apps, SearchMemory.learned()));
+            inMemoryResults.addAll(SearchRanker.apps(q, SearchIndex.snap().apps, SearchMemory.learned(),
+                    SearchRanker.predicted(this)));
             isFetchingIo = false;
             rebuildAndRender(q);
             return;
@@ -974,7 +979,7 @@ public class SpotlightActivity extends Activity {
             rebuildAndRender(q);
             return;
         }
-        inMemoryResults.addAll(SearchRanker.onDevice(q));
+        inMemoryResults.addAll(SearchRanker.onDevice(this, q));
 
         final boolean hasContactsPerm = checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED;
         List<ContactBook.Entry> memContacts = SearchIndex.snap().contacts;
@@ -1425,10 +1430,19 @@ public class SpotlightActivity extends Activity {
 
     private void recordLearnedPattern(String query, SearchItem item) {
         if (item.title == null) return;
+        int row = displayedResults.indexOf(item);
+        // The list is reversed: the best match is the last row.
+        if (row >= 0 && !query.isEmpty()) SearchMemory.recordPosition(this, displayedResults.size() - 1 - row);
         String appTitleLower = "";
         List<AppEntry> searchable = SearchIndex.snap().searchable;
         if (searchable != null && item.appPackage != null) {
             for (AppEntry a : searchable) if (a.packageName.equals(item.appPackage)) { appTitleLower = a.titleLower; break; }
+        }
+        String contactId = "Contact".equals(item.badge) ? DeviceSearch.contactId(item) : null;
+        if (contactId != null) {
+            SearchMemory.recordContactPick(this, query, item.title, contactId);
+            SearchIndex.dropResults();
+            return;
         }
         SearchMemory.recordPick(this, query, item.title, item.badge != null ? item.badge : "", item.appPackage,
                 SearchRanker.isSlashCommand(query), appTitleLower);
@@ -1482,6 +1496,7 @@ public class SpotlightActivity extends Activity {
     }
 
     private void startCall(SearchItem item, String action) {
+        recordRecentItem(item, currentQuery);
         recordLearnedPattern(currentQuery, item);
         Intent call = new Intent(action, Uri.fromParts("tel", item.contactPhone, null))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1499,6 +1514,7 @@ public class SpotlightActivity extends Activity {
     }
 
     private void openWhatsAppChat(SearchItem item) {
+        recordRecentItem(item, currentQuery);
         recordLearnedPattern(currentQuery, item);
         Intent profile = new Intent(Intent.ACTION_VIEW)
                 .setDataAndType(ContentUris.withAppendedId(ContactsContract.Data.CONTENT_URI, item.waDataId),

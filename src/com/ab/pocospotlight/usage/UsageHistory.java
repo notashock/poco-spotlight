@@ -33,6 +33,8 @@ public final class UsageHistory {
     private static volatile long sCachedAt = -1;
     private static volatile Map<String, Integer> sCachedBase = new HashMap<>();
 
+    private static Map<String, Integer> sLive; // guarded by the class lock
+
     private UsageHistory() {}
 
     public static boolean hasAccess(Context ctx) {
@@ -55,6 +57,29 @@ public final class UsageHistory {
         return TimeOfDayUsage.combine(TimeOfDayUsage.parse(prefs.getString(TimeOfDayUsage.PREF_KEY, "")), sCachedBase);
     }
 
+    /** Counts one opening. Synchronized with forget, which rewrites the same data. */
+    public static synchronized void recordOpen(Context ctx, String pkg) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (sLive == null) sLive = TimeOfDayUsage.parse(prefs.getString(TimeOfDayUsage.PREF_KEY, ""));
+        TimeOfDayUsage.record(sLive, java.time.LocalDate.now().toEpochDay(), java.time.LocalTime.now().getHour(), pkg);
+        prefs.edit().putString(TimeOfDayUsage.PREF_KEY, TimeOfDayUsage.serialize(sLive)).apply();
+    }
+
+    /** Drops these apps' time and frequency counts. */
+    static synchronized void forget(Context ctx, Set<String> pkgs) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        SharedPreferences.Editor ed = prefs.edit();
+        for (String key : new String[]{TimeOfDayUsage.PREF_KEY, TimeOfDayUsage.BASE_PREF_KEY}) {
+            Map<String, Integer> usage = TimeOfDayUsage.parse(prefs.getString(key, ""));
+            if (usage.keySet().removeIf(k -> pkgs.contains(TimeOfDayUsage.pkgOf(k)))) {
+                ed.putString(key, TimeOfDayUsage.serialize(usage));
+            }
+        }
+        ed.apply();
+        sLive = null;    // both re-read on next use
+        sCachedAt = -1;
+    }
+
     /** Rebuilds the base from the last 14 days when it is older than 6 hours. Off the main thread. */
     public static void refreshIfDue(Context ctx) {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -73,6 +98,9 @@ public final class UsageHistory {
         } catch (RuntimeException e) {
             return; // usage service unavailable: keep the old base
         }
+        Map<String, Boolean> installed = new HashMap<>(); // the history still lists removed apps
+        base.keySet().removeIf(k -> !installed.computeIfAbsent(TimeOfDayUsage.pkgOf(k),
+                pkg -> RemovedApps.isInstalled(ctx, pkg)));
         android.util.Log.i("SpotlightUsage", "usage base rebuilt: " + base.size() + " slots, top now "
                 + TimeOfDayUsage.top(base, java.time.LocalDate.now().toEpochDay(),
                 java.time.LocalTime.now().getHour(), 6, skipSelf(ctx)));
@@ -120,6 +148,31 @@ public final class UsageHistory {
         }
         if (fg != null) add(base, fg, fgStart, to, zone);
         return base;
+    }
+
+    /** Every app switch Android still remembers (about 10 days), oldest first; empty without Usage access. */
+    static java.util.List<SwitchPredictor.Switch> switches(Context ctx, String home) {
+        java.util.List<WellbeingStats.Event> out = new java.util.ArrayList<>();
+        UsageStatsManager usm = ctx.getSystemService(UsageStatsManager.class);
+        Set<String> launchable = new HashSet<>();
+        for (ResolveInfo ri : ctx.getPackageManager().queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            launchable.add(ri.activityInfo.packageName);
+        }
+        launchable.remove(ctx.getPackageName());
+        long now = System.currentTimeMillis();
+        UsageEvents events = usm == null ? null : usm.queryEvents(now - WINDOW_MS, now);
+        UsageEvents.Event e = new UsageEvents.Event();
+        while (events != null && events.hasNextEvent()) {
+            events.getNextEvent(e);
+            int type = e.getEventType();
+            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) type = WellbeingStats.FG;
+            else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND) type = WellbeingStats.BG;
+            else if (type == SCREEN_NON_INTERACTIVE) type = WellbeingStats.SCREEN_OFF;
+            else continue;
+            out.add(new WellbeingStats.Event(type, e.getTimeStamp(), e.getPackageName()));
+        }
+        return SwitchPredictor.switches(out, home, launchable);
     }
 
     private static void add(Map<String, Integer> base, String pkg, long start, long end, java.time.ZoneId zone) {

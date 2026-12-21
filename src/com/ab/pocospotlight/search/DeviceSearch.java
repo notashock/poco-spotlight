@@ -130,7 +130,7 @@ public final class DeviceSearch {
             String rel = folderPath.startsWith(extRoot) ? folderPath.substring(extRoot.length()) : folderPath;
             if (rel.startsWith("/")) rel = rel.substring(1);
             Uri docUri = DocumentsContract.buildDocumentUri(
-                    "com.android.externalstorage.documents", "primary:" + rel);
+                    EXTERNAL_DOCUMENTS, "primary:" + rel);
             Intent i = new Intent(Intent.ACTION_VIEW, docUri);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             return i;
@@ -173,7 +173,7 @@ public final class DeviceSearch {
             item.iconResId = R.drawable.ic_contact;
             item.intent = new Intent(Intent.ACTION_VIEW, contactUri);
             item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            item.score = computeRankScore(m.score, 200, SearchMemory.learned().boost(qLower, e.displayNameLower, "Contact"));
+            item.score = computeRankScore(m.score, 200, SearchMemory.learned().contactBoost(qLower, e.displayNameLower, String.valueOf(e.contactId)));
             out.add(item);
         }
         Collections.sort(out, Comparator.comparingInt(a -> a.score));
@@ -181,6 +181,62 @@ public final class DeviceSearch {
             out.subList(limit, out.size()).clear();
         }
         return out;
+    }
+
+    /** The full row (call and WhatsApp buttons) of one contact from the in-memory list, or null. */
+    static SearchItem contactRow(List<ContactBook.Entry> all, String contactId) {
+        List<ContactBook.Entry> numbers = ContactBook.withId(all, contactId);
+        if (numbers.isEmpty()) return null;
+        String name = numbers.get(0).displayName, lower = numbers.get(0).displayNameLower;
+        List<SearchItem> rows = searchContactsInMemory(numbers, name, lower, Collections.singletonList(lower), 1);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public static String contactId(SearchItem item) {
+        Uri uri = item.contactUri != null ? item.contactUri : item.intent != null ? item.intent.getData() : null;
+        return uri != null ? uri.getLastPathSegment() : null;
+    }
+
+    /**
+     * The row for something opened earlier, or null when it is gone. Contacts get their current name and buttons.
+     * Removed apps are already out of the recents (RemovedApps).
+     */
+    static SearchItem currentRow(RecentItems.Entry r, SearchItem saved, List<ContactBook.Entry> contacts) {
+        // Not loaded yet, or no permission: nothing to check against, so keep the saved row.
+        if (r.isContact()) return contacts == null || contacts.isEmpty() ? saved : contactRow(contacts, contactId(saved));
+        return !r.isFile() || fileStillThere(saved.intent) ? saved : null;
+    }
+
+    /** The newest file (not a folder or hidden) in the in-memory index, or null. Never scans storage. */
+    static SearchItem newestFile(List<FileIndex.Entry> newestFirst) {
+        if (newestFirst == null) return null;
+        for (FileIndex.Entry e : newestFirst.subList(0, Math.min(FileIndex.CANDIDATES, newestFirst.size()))) {
+            if (e.isDir || e.name.startsWith(".")) continue;
+            List<SearchItem> row = fileItems(Collections.singletonList(e), "", Collections.singletonList(""), 1, true);
+            if (!row.isEmpty()) return row.get(0);
+        }
+        return null;
+    }
+
+    /** False when a saved file row points at a file that is gone. Links that carry no path count as present. */
+    static boolean fileStillThere(Intent open) {
+        Uri uri = open.getData();
+        if (uri == null) return true;
+        String path = null;
+        if (SpotlightFileProvider.AUTHORITY.equals(uri.getAuthority())) path = uri.getQueryParameter("path");
+        else if ("file".equals(uri.getScheme())) path = uri.getPath();
+        else if (EXTERNAL_DOCUMENTS.equals(uri.getAuthority())) {
+            path = folderPath(uri.getLastPathSegment(), Environment.getExternalStorageDirectory().getPath());
+        }
+        return path == null || new File(path).exists();
+    }
+
+    private static final String EXTERNAL_DOCUMENTS = "com.android.externalstorage.documents";
+
+    /** "primary:Download/x" (see buildFolderIntent) to its path; null when it is not on the main storage. */
+    static String folderPath(String documentId, String storageRoot) {
+        if (documentId == null || !documentId.startsWith("primary:") || documentId.startsWith("primary:storage/")) return null;
+        return storageRoot + "/" + documentId.substring("primary:".length());
     }
 
     public static List<SearchItem> queryContacts(Context ctx, String query, String qLower, List<String> qVariants, int limit) {
@@ -244,7 +300,7 @@ public final class DeviceSearch {
                     item.iconResId = R.drawable.ic_contact;
                     item.intent = new Intent(Intent.ACTION_VIEW, contactUri);
                     item.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    item.score = computeRankScore(s, 200, SearchMemory.learned().boost(qLower, nameLower, "Contact"));
+                    item.score = computeRankScore(s, 200, SearchMemory.learned().contactBoost(qLower, nameLower, String.valueOf(contactId)));
                     out.add(item);
                 }
             }

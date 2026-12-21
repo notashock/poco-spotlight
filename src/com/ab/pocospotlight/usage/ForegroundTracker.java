@@ -17,15 +17,19 @@ public final class ForegroundTracker {
 
     /** What one event changed. Each field is null when that part did not change. */
     public static final class Result {
-        static final Result NONE = new Result(null, null, null);
+        static final Result NONE = new Result(null, null, null, null, null);
         public final String foreground;   // the app now on screen
         public final String timeOfDayApp; // count one open of this app at this hour
         public final String recentApp;    // add this app to the recents list
+        public final String switchedFrom; // the app used before this one, when a different app came to the front
+        public final String lastApp;      // the app now or last in front: unlike foreground, never home
 
-        Result(String foreground, String timeOfDayApp, String recentApp) {
+        Result(String foreground, String timeOfDayApp, String recentApp, String switchedFrom, String lastApp) {
             this.foreground = foreground;
             this.timeOfDayApp = timeOfDayApp;
             this.recentApp = recentApp;
+            this.switchedFrom = switchedFrom;
+            this.lastApp = lastApp;
         }
     }
 
@@ -34,6 +38,7 @@ public final class ForegroundTracker {
     private final Lookup lookup;
     private String lastTimeOfDayPkg;
     private String lastRecentPkg;
+    private String lastApp;
 
     public ForegroundTracker(String ownPkg, String launcherPkg, Lookup lookup) {
         this.ownPkg = ownPkg;
@@ -49,7 +54,8 @@ public final class ForegroundTracker {
         if (cls == null || !lookup.isActivity(pkg, cls)) {
             // Returning to an app that is already open often reports its root view, not an Activity.
             if ("android.widget.FrameLayout".equals(cls) && lookup.isLaunchable(pkg)) {
-                return new Result(pkg, null, null);
+                String from = noteApp(pkg);
+                return new Result(pkg, null, noteRecent(pkg, trackRecents), from, lastApp);
             }
             return Result.NONE;
         }
@@ -61,13 +67,24 @@ public final class ForegroundTracker {
             lastTimeOfDayPkg = pkg;
             timeOfDay = pkg;
         }
-        String recent = null;
-        if (trackRecents && !home && !pkg.equals(lastRecentPkg)) {
-            lastRecentPkg = pkg;
-            recent = pkg;
-        }
+        String recent = noteRecent(pkg, trackRecents);
         // The launcher counts as foreground too: on home, every recent app is a valid switch target.
-        return new Result(pkg, timeOfDay, recent);
+        String from = !home && lookup.isLaunchable(pkg) ? noteApp(pkg) : null;
+        return new Result(pkg, timeOfDay, recent, from, lastApp);
+    }
+
+    private String noteRecent(String pkg, boolean trackRecents) {
+        if (!trackRecents || pkg.equals(launcherPkg) || pkg.equals(lastRecentPkg)) return null;
+        lastRecentPkg = pkg;
+        return pkg;
+    }
+
+    /** Remembers pkg as the last app; returns the one before it when it changed. Home in between does not matter. */
+    private String noteApp(String pkg) {
+        if (pkg.equals(launcherPkg) || pkg.equals(lastApp)) return null;
+        String from = lastApp;
+        lastApp = pkg;
+        return from;
     }
 
     /** Keyboards, system UI and this app's own windows: switching to them is not an app switch. */

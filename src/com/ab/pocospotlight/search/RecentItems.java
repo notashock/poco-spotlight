@@ -14,6 +14,7 @@ import java.util.Locale;
 public final class RecentItems {
 
     public static final String PREF_KEY = "recent_items";
+    /** Kept for apps and for everything else separately: app switches would push contacts and files out. */
     public static final int MAX = 15;
 
     public static final class Entry {
@@ -43,6 +44,10 @@ public final class RecentItems {
         public boolean isApp() {
             return "App".equals(badge) || "Suggested".equals(badge);
         }
+
+        public boolean isContact() { return "Contact".equals(badge); }
+
+        public boolean isFile() { return "File".equals(badge) || "Recent".equals(badge) || "Folder".equals(badge); }
     }
 
     public static List<Entry> decode(String raw) {
@@ -69,17 +74,17 @@ public final class RecentItems {
         return sb.toString();
     }
 
-    /** New list with entry first: drops the same app (by package) or the same title+badge, keeps MAX. */
+    /** New list with entry first: drops the same app (by package) or the same title+badge, keeps MAX apps and MAX others. */
     public static List<Entry> push(List<Entry> list, Entry entry) {
         List<Entry> out = new ArrayList<>();
         out.add(entry);
+        int apps = entry.isApp() ? 1 : 0, others = 1 - apps;
         for (Entry ex : list) {
             boolean sameApp = entry.isApp() && ex.isApp() && !entry.appPackage.isEmpty()
                     && entry.appPackage.equals(ex.appPackage);
             boolean sameRow = ex.titleLower.equals(entry.titleLower) && ex.badge.equals(entry.badge);
             if (sameApp || sameRow) continue;
-            out.add(ex);
-            if (out.size() >= MAX) break;
+            if (ex.isApp() ? ++apps <= MAX : ++others <= MAX) out.add(ex);
         }
         return out;
     }

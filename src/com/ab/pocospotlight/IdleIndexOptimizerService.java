@@ -135,6 +135,7 @@ public class IdleIndexOptimizerService extends JobService {
         if (pass.hitsChanged) ed.putString(LearnedRanking.KEY_HITS, TimeOfDayUsage.serialize(pass.hits));
         if (pass.assocChanged) ed.putString(LearnedRanking.KEY_ASSOC, TimeOfDayUsage.serialize(pass.assoc));
         ed.apply();
+        com.ab.pocospotlight.usage.RemovedApps.forget(ctx);
 
         // 3. Write compact diagnostic log
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);

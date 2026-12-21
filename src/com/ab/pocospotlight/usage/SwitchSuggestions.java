@@ -1,0 +1,233 @@
+package com.ab.pocospotlight.usage;
+
+import com.ab.pocospotlight.QuickballService;
+import com.ab.pocospotlight.SpotlightAccessibilityService;
+import com.ab.pocospotlight.TimeAppsWidgetProvider;
+import com.ab.pocospotlight.health.DebugLog;
+import com.ab.pocospotlight.index.SearchIndex;
+import com.ab.pocospotlight.search.RecentItems;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Keeps the next-app prediction ready: on each app switch it learns the transition and works out Quickball's
+ * bubbles in the background, so a swipe only reads them. The rules are in SwitchPredictor.
+ */
+public final class SwitchSuggestions {
+
+    public static final String HOME = "com.mi.android.globallauncher";
+    private static final String PREFS = "spotlight_prefs";
+    private static final String KEY_TRANSITIONS = "app_transitions";
+    private static final String KEY_TRAINED = "app_transitions_trained";
+    private static final int BUBBLES = 5;
+    // Below the 50 points between apps and device actions, and below one earlier pick (78): own choices still win.
+    private static final int MAX_SEARCH_BONUS = 40;
+
+    // One thread: switches are learned in the order they happened.
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "spotlight-switches");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final class Snapshot {
+        final String foreground;
+        final String lastApp;
+        final List<String[]> bubbles;
+        final Map<String, Integer> searchBonus;
+        final List<String> widgetApps; // best first
+        final long hour = epochHour();
+
+        Snapshot(String foreground, String lastApp, List<String[]> bubbles, Map<String, Integer> searchBonus,
+                 List<String> widgetApps) {
+            this.foreground = foreground;
+            this.lastApp = lastApp;
+            this.bubbles = bubbles;
+            this.searchBonus = searchBonus;
+            this.widgetApps = widgetApps;
+        }
+    }
+
+    private static volatile Snapshot snapshot;
+    private static volatile Snapshot home; // the last one made on the home screen, where the widget is
+    private static String requested;                 // main thread only
+    private static Map<String, Integer> transitions; // worker thread only
+
+    private SwitchSuggestions() {}
+
+    /** Rows of {title, badge, package, intent} for the app on screen, or null when none are ready for it. */
+    public static List<String[]> bubbles(String foreground) {
+        Snapshot s = snapshot;
+        return s != null && s.foreground.equals(foreground) && !s.bubbles.isEmpty() ? s.bubbles : null;
+    }
+
+    /** For search: likely next apps, best first, each with its rank bonus. Empty when nothing is ready. */
+    public static Map<String, Integer> searchBonus(Context context, String foreground) {
+        Snapshot s = snapshot;
+        if (s == null || !s.foreground.equals(foreground)) return java.util.Collections.emptyMap();
+        if (s.hour != epochHour()) { // same app for a long time: refresh the time of day for the next look
+            Context ctx = context.getApplicationContext();
+            WORKER.execute(() -> rebuild(ctx, s));
+        }
+        return s.searchBonus;
+    }
+
+    /** For the home screen widget: likely next apps, best first. Empty when nothing is ready. */
+    public static List<String> widgetApps(Context context) {
+        Snapshot h = home;
+        if (h == null || !SpotlightAccessibilityService.isEnabled()) return java.util.Collections.emptyList();
+        if (h == snapshot && h.hour != epochHour()) { // left on home for a long time
+            Context ctx = context.getApplicationContext();
+            WORKER.execute(() -> rebuild(ctx, h));
+        }
+        return h.widgetApps;
+    }
+
+    private static long epochHour() { return System.currentTimeMillis() / 3_600_000L; }
+
+    /** Worker thread. Same place, fresh data; skipped when a newer switch already replaced it. */
+    private static void rebuild(Context ctx, Snapshot old) {
+        if (snapshot != old) return;
+        try {
+            publish(ctx, predict(ctx, old.foreground, old.lastApp));
+        } catch (Throwable t) {
+            snapshot = null;
+            DebugLog.e("usage", "switch prediction failed", t);
+        }
+    }
+
+    private static void publish(Context ctx, Snapshot s) {
+        snapshot = s;
+        SearchIndex.dropResults(); // cached typed results carry the old bonuses
+        if (HOME.equals(s.foreground)) {
+            home = s;
+            TimeAppsWidgetProvider.refresh(ctx);
+        }
+    }
+
+    /** From the accessibility service, on the main thread. foreground may be home; lastApp and switchedFrom may be null. */
+    public static void onForeground(Context context, String foreground, String lastApp, String switchedFrom) {
+        if (switchedFrom == null && foreground.equals(requested)) return; // another screen of the same app
+        requested = foreground;
+        Context ctx = context.getApplicationContext();
+        WORKER.execute(() -> {
+            try {
+                long t0 = System.nanoTime();
+                learn(ctx, switchedFrom, lastApp);
+                publish(ctx, predict(ctx, foreground, lastApp));
+                android.util.Log.i("SpotlightUsage", "bubbles ready in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
+            } catch (Throwable t) {
+                snapshot = null; // Quickball falls back to plain recents
+                DebugLog.e("usage", "switch prediction failed", t);
+            }
+        });
+    }
+
+    /** Forgets switches to or from apps that were uninstalled, and takes them out of the ready bubbles. */
+    public static void dropUninstalled(Context context) {
+        Context ctx = context.getApplicationContext();
+        WORKER.execute(() -> {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            load(prefs);
+            Map<String, Boolean> installed = new java.util.HashMap<>();
+            if (SwitchPredictor.dropMissing(transitions,
+                    pkg -> installed.computeIfAbsent(pkg, p -> RemovedApps.isInstalled(ctx, p)))) {
+                prefs.edit().putString(KEY_TRANSITIONS, TimeOfDayUsage.serialize(transitions)).apply();
+            }
+            Snapshot s = snapshot;
+            if (s != null) rebuild(ctx, s);
+        });
+    }
+
+    private static void load(SharedPreferences prefs) {
+        if (transitions == null) transitions = TimeOfDayUsage.parse(prefs.getString(KEY_TRANSITIONS, ""));
+    }
+
+    private static void learn(Context ctx, String from, String to) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        load(prefs);
+        if (!prefs.getBoolean(KEY_TRAINED, false) && UsageHistory.hasAccess(ctx)) {
+            // First training. The history already holds every live switch so far, so it replaces them.
+            List<SwitchPredictor.Switch> past = UsageHistory.switches(ctx, HOME);
+            if (!past.isEmpty()) {
+                transitions = SwitchPredictor.train(past);
+                prefs.edit().putString(KEY_TRANSITIONS, TimeOfDayUsage.serialize(transitions))
+                        .putBoolean(KEY_TRAINED, true).apply();
+                android.util.Log.i("SpotlightUsage", "trained on " + past.size() + " app openings, "
+                        + transitions.size() + " pairs");
+                return;
+            }
+        }
+        if (from == null) return;
+        SwitchPredictor.recordTransition(transitions, from, to);
+        prefs.edit().putString(KEY_TRANSITIONS, TimeOfDayUsage.serialize(transitions)).apply();
+    }
+
+    private static Snapshot predict(Context ctx, String foreground, String lastApp) {
+        List<RecentItems.Entry> rows = new ArrayList<>();
+        List<String> recents = new ArrayList<>();
+        for (RecentItems.Entry r : RecentItems.decode(
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(RecentItems.PREF_KEY, ""))) {
+            if (!r.isApp() || r.intentUri.isEmpty() || r.appPackage.isEmpty()) continue;
+            rows.add(r);
+            recents.add(r.appPackage);
+        }
+        if (!QuickballService.isEnabled(ctx)) { // then app switches are not added to recents: an old list, not recency
+            recents.clear();
+            if (lastApp != null) recents.add(lastApp);
+        }
+        String from = lastApp != null || recents.isEmpty() ? lastApp : recents.get(0); // just started: nothing seen yet
+        Map<String, Integer> usage = UsageHistory.load(ctx);
+        long day = java.time.LocalDate.now().toEpochDay();
+        int hour = java.time.LocalTime.now().getHour();
+        double[] weights = SwitchPredictor.weightsFor(SwitchPredictor.baseWeights(), SwitchPredictor.QUICKBALL);
+        Set<String> skip = new HashSet<>();
+        skip.add(ctx.getPackageName());
+        skip.add(foreground);
+        while (true) {
+            SwitchPredictor.Candidates c = SwitchPredictor.candidates(recents, transitions, from, usage, day, hour, skip);
+            List<String[]> out = new ArrayList<>();
+            boolean complete = true;
+            for (int i : c.bubbles(weights, BUBBLES)) {
+                String pkg = c.apps.get(i);
+                String[] row = row(ctx, pkg, rows);
+                if (row != null) out.add(row);
+                else complete = !skip.add(pkg); // uninstalled: pick again without it
+            }
+            if (complete) {
+                return new Snapshot(foreground, lastApp, out, c.bonuses(SwitchPredictor.weightsFor(
+                        SwitchPredictor.baseWeights(), SwitchPredictor.EMPTY_SEARCH), MAX_SEARCH_BONUS),
+                        new ArrayList<>(c.bonuses(SwitchPredictor.weightsFor(
+                                SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET), 0).keySet()));
+            }
+        }
+    }
+
+    /** {title, badge, package, intent}, as saved in the recents when it is there; null when the app can't be opened. */
+    private static String[] row(Context ctx, String pkg, List<RecentItems.Entry> rows) {
+        PackageManager pm = ctx.getPackageManager();
+        Intent launch = pm.getLaunchIntentForPackage(pkg);
+        if (launch == null) return null;
+        for (RecentItems.Entry r : rows) {
+            if (r.appPackage.equals(pkg)) return new String[]{r.title, r.badge, pkg, r.intentUri};
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        try {
+            String label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            return new String[]{label, "App", pkg, launch.toUri(Intent.URI_INTENT_SCHEME)};
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
+    }
+}

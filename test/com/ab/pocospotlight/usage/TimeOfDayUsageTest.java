@@ -59,6 +59,10 @@ public class TimeOfDayUsageTest {
         check("long use beats opens", TimeOfDayUsage.top(both, sun, 10, 1, null), "[maps]");
         check("old days pruned", w.containsKey("day|" + (sun - 14) + "|church"), false);
         check("roundtrip", TimeOfDayUsage.parse(TimeOfDayUsage.serialize(u)), u);
+        java.util.Map<String, Integer> keys = new java.util.HashMap<>();
+        TimeOfDayUsage.record(keys, 20000, 9, "com.x");
+        for (String k : keys.keySet()) check("app of " + k, TimeOfDayUsage.pkgOf(k), "com.x");
+
         if (failures > 0) {
             System.out.println(failures + " check(s) failed");
             System.exit(1);

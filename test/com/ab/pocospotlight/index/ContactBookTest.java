@@ -66,6 +66,16 @@ public class ContactBookTest {
 
         check("no match", find(all, "zzz").size(), 0);
 
+        check("deleted contact: no numbers", ContactBook.withId(all, "999999").size(), 0);
+
+        List<ContactBook.Entry> calls = java.util.Arrays.asList(new ContactBook.Entry(1, "A", "1", 0),
+                new ContactBook.Entry(2, "B", "2", 0), new ContactBook.Entry(3, "C", "3", 0));
+        check("nobody called", ContactBook.lastCalled(calls) == null, true);
+        check("found by id", ContactBook.withId(calls, "2").get(0).displayName, "B");
+        calls.get(1).lastDialed = 200;
+        calls.get(2).lastDialed = 100;
+        check("last called", ContactBook.lastCalled(calls).displayName, "B");
+
         if (failures > 0) {
             System.out.println(failures + " ContactBook check(s) failed");
             System.exit(1);

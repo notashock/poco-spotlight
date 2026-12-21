@@ -59,7 +59,7 @@ public class ForegroundTrackerTest {
         r = open(t, "com.instagram.android", "android.widget.FrameLayout");
         check("root view of open app -> foreground", r.foreground, "com.instagram.android");
         check("root view not counted", r.timeOfDayApp, null);
-        check("root view no recent", r.recentApp, null);
+        check("back to an open app is the newest recent", r.recentApp, "com.instagram.android");
         check("root view of non-launchable ignored",
                 open(t, "com.android.phone", "android.widget.FrameLayout").foreground, null);
 
@@ -71,13 +71,29 @@ public class ForegroundTrackerTest {
         check("home not a recent", r.recentApp, null);
         r = open(t, "com.whatsapp", "com.whatsapp.HomeActivity");
         check("reopen after home counts again", r.timeOfDayApp, "com.whatsapp");
-        check("reopen after home: same last recent, not re-added", r.recentApp, null);
+        check("another app was opened since: newest again", r.recentApp, "com.whatsapp");
+        open(t, HOME, "com.miui.home.launcher.Launcher");
+        check("reopen after home: same last recent, not re-added",
+                open(t, "com.whatsapp", "com.whatsapp.HomeActivity").recentApp, null);
 
         // Quickball off: switches still count for time of day, recents untouched.
         ForegroundTracker off = tracker();
         r = off.onWindow("com.whatsapp", "com.whatsapp.HomeActivity", false);
         check("no recents when off", r.recentApp, null);
         check("time of day when off", r.timeOfDayApp, "com.whatsapp");
+
+        // Switches for prediction: home, keyboards and our own window in between don't break the pair.
+        ForegroundTracker p = tracker();
+        check("first app: nothing before it", open(p, "com.whatsapp", "com.whatsapp.HomeActivity").switchedFrom, null);
+        check("same app: no switch", open(p, "com.whatsapp", "com.whatsapp.HomeActivity").switchedFrom, null);
+        r = open(p, HOME, "com.miui.home.launcher.Launcher");
+        check("home: no switch", r.switchedFrom, null);
+        check("home: last app kept", r.lastApp, "com.whatsapp");
+        open(p, OWN, "X");
+        r = open(p, "com.instagram.android", "com.instagram.mainactivity.MainActivity");
+        check("switch through home", r.switchedFrom, "com.whatsapp");
+        check("back to an open app counts", open(p, "com.whatsapp", "android.widget.FrameLayout").switchedFrom, "com.instagram.android");
+        check("dialog: no switch", open(p, "com.google.android.gms", "android.app.Dialog").switchedFrom, null);
 
         check("null package", t.onWindow(null, null, true).foreground, null);
 
