@@ -32,10 +32,13 @@ public final class RemovedApps {
                 Context.MODE_PRIVATE).getString(RecentItems.PREF_KEY, ""))) pkgs.add(r.appPackage);
         pkgs.removeIf(pkg -> pkg.isEmpty() || isInstalled(ctx, pkg));
 
-        SwitchSuggestions.dropUninstalled(ctx);
-        if (pkgs.isEmpty() && titles.isEmpty() && renamed.isEmpty()) return;
+        if (pkgs.isEmpty() && titles.isEmpty() && renamed.isEmpty()) {
+            SwitchSuggestions.dropUninstalled(ctx);
+            return;
+        }
         UsageHistory.forget(ctx, pkgs);
         SearchMemory.forgetApps(ctx, pkgs, titles, renamed);
+        SwitchSuggestions.dropUninstalled(ctx); // last: it predicts again from the data cleaned above
         SearchIndex.dropResults();
         TimeAppsWidgetProvider.refresh(ctx);
         android.util.Log.i("SpotlightUsage", "forgot " + pkgs.size() + " removed apps, " + renamed.size() + " renamed");

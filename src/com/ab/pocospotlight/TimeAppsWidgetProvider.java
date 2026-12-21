@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Home screen row of the apps the user usually opens at this hour; refreshed as habits and the hour change. */
+/** Home screen rows of the apps the user is likely to open next; refreshed when the home screen appears. */
 public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     private static final int[] SLOTS = {R.id.tod_app_0, R.id.tod_app_1, R.id.tod_app_2, R.id.tod_app_3, R.id.tod_app_4,
@@ -33,6 +33,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
     /** Below this height (dp) only one row fits. */
     private static final int TWO_ROW_MIN_DP = 90;
     private static String sLastPushed = null;
+    private static List<String> sShown = new ArrayList<>();
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager awm, int[] ids) {
@@ -46,8 +47,8 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         refresh(ctx);
     }
 
-    /** Pushes new rows only when the app list or a widget's size class changed, so app switches stay cheap. */
-    public static void refresh(Context ctx) {
+    /** Pushes new rows only when the apps or a widget's size class changed. Called from several threads. */
+    public static synchronized void refresh(Context ctx) {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
         int[] ids = awm.getAppWidgetIds(new ComponentName(ctx, TimeAppsWidgetProvider.class));
         if (ids == null || ids.length == 0) return;
@@ -58,9 +59,9 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
             sizes.append(twoRows[i] ? '2' : '1');
         }
         List<String> ranked = rankedForNow(ctx, SLOTS.length * 2); // extra: some may be uninstalled
-        String key = ranked + "|" + sizes;
-        if (key.equals(sLastPushed)) return; // checked before any package-manager calls
-        List<String> apps = launchable(ctx, ranked, SLOTS.length);
+        List<String> apps = SwitchPredictor.keepPlaces(sShown, launchable(ctx, ranked, SLOTS.length), PER_ROW);
+        String key = apps + "|" + sizes;
+        if (key.equals(sLastPushed)) return;
 
         PackageManager pm = ctx.getPackageManager();
         // 36dp: what an icon gets in two rows; 10 bitmaps of 48dp would near the 1 MB binder limit.
@@ -94,6 +95,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
                 }
             }
             sLastPushed = key;
+            sShown = apps;
         } catch (RuntimeException e) {
             DebugLog.e("widget", "apps widget update failed", e); // never crash the caller (search, a11y service)
         }
@@ -132,12 +134,16 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         return out;
     }
 
+    /** The predicted next apps, then this hour's usual ones for any places left. */
     private static List<String> rankedForNow(Context ctx, int n) {
+        List<String> out = new ArrayList<>(SwitchSuggestions.widgetApps(ctx));
         Map<String, Integer> usage = UsageHistory.load(ctx);
         Set<String> exclude = new HashSet<>();
         exclude.add(ctx.getPackageName());
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
-        return TimeOfDayUsage.top(usage, java.time.LocalDate.now().toEpochDay(), hour, n, exclude);
+        exclude.addAll(out);
+        out.addAll(TimeOfDayUsage.top(usage, java.time.LocalDate.now().toEpochDay(), hour, n, exclude));
+        return out;
     }
 
     private static Bitmap toBitmap(Drawable d, int size) {

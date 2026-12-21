@@ -206,6 +206,26 @@ public final class SwitchPredictor {
         return out;
     }
 
+    /**
+     * Widget order for the best apps, best first, in rows of perRow: the first row holds the best ones, and an app
+     * that stays in its row keeps its place, so icons don't jump around. before: the order shown until now.
+     */
+    public static List<String> keepPlaces(List<String> before, List<String> best, int perRow) {
+        List<String> out = new ArrayList<>();
+        for (int start = 0; start < best.size(); start += perRow) {
+            List<String> row = best.subList(start, Math.min(start + perRow, best.size()));
+            String[] placed = new String[row.size()];
+            List<String> rest = new ArrayList<>();
+            for (String app : row) {
+                int old = before.indexOf(app) - start;
+                if (old >= 0 && old < placed.length) placed[old] = app;
+                else rest.add(app);
+            }
+            for (int i = 0, r = 0; i < placed.length; i++) out.add(placed[i] != null ? placed[i] : rest.get(r++));
+        }
+        return out;
+    }
+
     /** Drops every pair with an app that is not installed; true when something was dropped. */
     public static boolean dropMissing(Map<String, Integer> transitions, java.util.function.Predicate<String> installed) {
         return transitions.keySet().removeIf(pair -> {

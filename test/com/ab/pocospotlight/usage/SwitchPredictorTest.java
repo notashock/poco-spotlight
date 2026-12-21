@@ -96,6 +96,14 @@ public class SwitchPredictorTest {
         check("search bonus: best first, in proportion", three.bonuses(new double[]{2, 3, 1, 1}, 40).toString(),
                 "{best=40, low=20, none=0}");
 
+        // Widget places, two per row here.
+        java.util.function.Function<String, List<String>> l = v -> v.isEmpty() ? new java.util.ArrayList<>() : java.util.Arrays.asList(v.split(" "));
+        check("first time: best first", SwitchPredictor.keepPlaces(l.apply(""), l.apply("a b c d"), 2).toString(), "[a, b, c, d]");
+        check("same apps, new order: nothing moves", SwitchPredictor.keepPlaces(l.apply("a b c d"), l.apply("b a d c"), 2).toString(), "[a, b, c, d]");
+        check("only the replaced app changes", SwitchPredictor.keepPlaces(l.apply("a b c d"), l.apply("x b c d"), 2).toString(), "[x, b, c, d]");
+        check("the best always reach the first row", SwitchPredictor.keepPlaces(l.apply("a b c d"), l.apply("d a b c"), 2).toString(), "[a, d, c, b]");
+        check("fewer apps: no gaps", SwitchPredictor.keepPlaces(l.apply("a b c d"), l.apply("b c d"), 2).toString(), "[c, b, d]");
+
         if (failures > 0) {
             System.out.println(failures + " check(s) failed");
             System.exit(1);

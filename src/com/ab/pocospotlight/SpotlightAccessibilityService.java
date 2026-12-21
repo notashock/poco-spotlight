@@ -308,7 +308,6 @@ public class SpotlightAccessibilityService extends AccessibilityService {
 
     private void recordTimeOfDay(String pkg) {
         UsageHistory.recordOpen(this, pkg);
-        TimeAppsWidgetProvider.refresh(this);
     }
 
     private void recordForegroundAppSwitch(String pkg) {

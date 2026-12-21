@@ -1,5 +1,8 @@
 package com.ab.pocospotlight.usage;
 
+import com.ab.pocospotlight.QuickballService;
+import com.ab.pocospotlight.SpotlightAccessibilityService;
+import com.ab.pocospotlight.TimeAppsWidgetProvider;
 import com.ab.pocospotlight.health.DebugLog;
 import com.ab.pocospotlight.index.SearchIndex;
 import com.ab.pocospotlight.search.RecentItems;
@@ -43,17 +46,21 @@ public final class SwitchSuggestions {
         final String lastApp;
         final List<String[]> bubbles;
         final Map<String, Integer> searchBonus;
+        final List<String> widgetApps; // best first
         final long hour = epochHour();
 
-        Snapshot(String foreground, String lastApp, List<String[]> bubbles, Map<String, Integer> searchBonus) {
+        Snapshot(String foreground, String lastApp, List<String[]> bubbles, Map<String, Integer> searchBonus,
+                 List<String> widgetApps) {
             this.foreground = foreground;
             this.lastApp = lastApp;
             this.bubbles = bubbles;
             this.searchBonus = searchBonus;
+            this.widgetApps = widgetApps;
         }
     }
 
     private static volatile Snapshot snapshot;
+    private static volatile Snapshot home; // the last one made on the home screen, where the widget is
     private static String requested;                 // main thread only
     private static Map<String, Integer> transitions; // worker thread only
 
@@ -76,22 +83,37 @@ public final class SwitchSuggestions {
         return s.searchBonus;
     }
 
+    /** For the home screen widget: likely next apps, best first. Empty when nothing is ready. */
+    public static List<String> widgetApps(Context context) {
+        Snapshot h = home;
+        if (h == null || !SpotlightAccessibilityService.isEnabled()) return java.util.Collections.emptyList();
+        if (h == snapshot && h.hour != epochHour()) { // left on home for a long time
+            Context ctx = context.getApplicationContext();
+            WORKER.execute(() -> rebuild(ctx, h));
+        }
+        return h.widgetApps;
+    }
+
     private static long epochHour() { return System.currentTimeMillis() / 3_600_000L; }
 
     /** Worker thread. Same place, fresh data; skipped when a newer switch already replaced it. */
     private static void rebuild(Context ctx, Snapshot old) {
         if (snapshot != old) return;
         try {
-            publish(predict(ctx, old.foreground, old.lastApp));
+            publish(ctx, predict(ctx, old.foreground, old.lastApp));
         } catch (Throwable t) {
             snapshot = null;
             DebugLog.e("usage", "switch prediction failed", t);
         }
     }
 
-    private static void publish(Snapshot s) {
+    private static void publish(Context ctx, Snapshot s) {
         snapshot = s;
         SearchIndex.dropResults(); // cached typed results carry the old bonuses
+        if (HOME.equals(s.foreground)) {
+            home = s;
+            TimeAppsWidgetProvider.refresh(ctx);
+        }
     }
 
     /** From the accessibility service, on the main thread. foreground may be home; lastApp and switchedFrom may be null. */
@@ -103,7 +125,7 @@ public final class SwitchSuggestions {
             try {
                 long t0 = System.nanoTime();
                 learn(ctx, switchedFrom, lastApp);
-                publish(predict(ctx, foreground, lastApp));
+                publish(ctx, predict(ctx, foreground, lastApp));
                 android.util.Log.i("SpotlightUsage", "bubbles ready in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
             } catch (Throwable t) {
                 snapshot = null; // Quickball falls back to plain recents
@@ -161,6 +183,10 @@ public final class SwitchSuggestions {
             rows.add(r);
             recents.add(r.appPackage);
         }
+        if (!QuickballService.isEnabled(ctx)) { // then app switches are not added to recents: an old list, not recency
+            recents.clear();
+            if (lastApp != null) recents.add(lastApp);
+        }
         String from = lastApp != null || recents.isEmpty() ? lastApp : recents.get(0); // just started: nothing seen yet
         Map<String, Integer> usage = UsageHistory.load(ctx);
         long day = java.time.LocalDate.now().toEpochDay();
@@ -181,7 +207,9 @@ public final class SwitchSuggestions {
             }
             if (complete) {
                 return new Snapshot(foreground, lastApp, out, c.bonuses(SwitchPredictor.weightsFor(
-                        SwitchPredictor.baseWeights(), SwitchPredictor.EMPTY_SEARCH), MAX_SEARCH_BONUS));
+                        SwitchPredictor.baseWeights(), SwitchPredictor.EMPTY_SEARCH), MAX_SEARCH_BONUS),
+                        new ArrayList<>(c.bonuses(SwitchPredictor.weightsFor(
+                                SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET), 0).keySet()));
             }
         }
     }

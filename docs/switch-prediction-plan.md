@@ -1,6 +1,6 @@
 # Upgrade plan: learned app prediction for Quickball, search and the widget
 
-Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phase 3 is built and installed: first training read 4,590 app openings (690 pairs) in under half a second, later updates take 6 to 8 ms in the background, and Quickball shows five predicted bubbles. Phase 4 is built and unit tested. Phases 5 and 6 are not built.
+Status: Phase 1 is done and validated on real phone data. Phase 2 is built and installed; layout, opening a contact and the lock screen were checked on the phone. Call and WhatsApp buttons, opening a file, and locking with search open are still to be checked. Phase 3 is built and installed: first training read 4,590 app openings (690 pairs) in under half a second, later updates take 6 to 8 ms in the background, and Quickball shows five predicted bubbles. Phases 4 and 5 are built and installed. Phase 6 is not started; it needs new data.
 
 ## Goal
 
@@ -187,12 +187,13 @@ The base weights and priorities never change here; only learned counts do.
 **Tests**
 - An exact name still wins with the full bonus on another app; a weaker match never passes a stronger tier; an empty map gives today's order.
 
-## Phase 5: apps widget
+## Phase 5: apps widget (built)
 
 **`TimeAppsWidgetProvider.java`**
 - `rankedForNow` uses the snapshot built when the home screen appears; otherwise today's list. Empty slots are filled from today's list.
 - The best 5 apps fill the first row and the next 5 the second.
 - An app that stays in its row keeps its slot; only replaced apps change.
+- When Quickball is off, app switches are not added to recents, so the prediction uses only the last app instead of an old list.
 - Refresh when a new home-screen snapshot is ready, instead of on every app opened. Keep the refreshes for the 30-minute timer, resizing and usage-access changes.
 - Make `refresh` synchronized, because it would also run on the background thread.
 
