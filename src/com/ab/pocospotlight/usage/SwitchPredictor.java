@@ -29,6 +29,8 @@ public final class SwitchPredictor {
     public static final double[] QUICKBALL = {1, 1, 0, 0};
     public static final double[] EMPTY_SEARCH = {1.25, 1.2, 1.5, 1.5};
     public static final double[] WIDGET = {1.25, 1, 2, 1};
+    /** Never shown in the widget: the phone's built-in Security app. Training, Quickball and search still see it. */
+    public static final Set<String> WIDGET_HIDDEN = Collections.singleton("com.miui.securitycenter");
 
     /** The shared weights that training updates, tuned with SwitchReplay on real app switches. */
     public static double[] baseWeights() {
@@ -68,9 +70,15 @@ public final class SwitchPredictor {
 
         /** Every candidate, best first, with a bonus from max (the best) down to 0 in proportion to its score. */
         public Map<String, Integer> bonuses(double[] w, int max) {
+            return bonuses(w, max, Collections.emptySet());
+        }
+
+        /** The same without the apps in hidden; the best app left gets max. */
+        public Map<String, Integer> bonuses(double[] w, int max, Set<String> hidden) {
             Map<String, Integer> out = new java.util.LinkedHashMap<>();
             double best = 0;
             for (int i : top(w, x.length, -1)) {
+                if (hidden.contains(apps.get(i))) continue;
                 double s = score(w, x[i]);
                 best = Math.max(best, s);
                 out.put(apps.get(i), best > 0 ? (int) Math.round(max * s / best) : 0);
