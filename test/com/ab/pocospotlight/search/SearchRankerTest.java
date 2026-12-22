@@ -212,6 +212,13 @@ public class SearchRankerTest {
         check("nothing recent: apps", titles(SearchRanker.emptyLayout(six, NONE, false)), "A1 A2 A3 A4 A5 A6");
         check("locked: no contacts or files", titles(SearchRanker.emptyLayout(six, Arrays.asList(c1, f1, wifi), true)),
                 "A1 A2 A3 A4 A5 Wi-Fi");
+        SearchItem past = row("Search in YouTube for \"cats\"", "In-App", 0);
+        check("locked: no past searches", titles(SearchRanker.emptyLayout(six, Arrays.asList(past, wifi), true)),
+                "A1 A2 A3 A4 A5 Wi-Fi");
+        check("unlocked: past searches stay", SearchRanker.emptyLayout(six, Arrays.asList(past), false).contains(past), true);
+        List<SearchItem> typed = Arrays.asList(appRow("A1", "App"), past, wifi);
+        check("typing while locked: no past searches", titles(SearchRanker.withoutPastSearches(typed)), "A1 Wi-Fi");
+        check("the cached list is left whole", typed.size(), 3);
         check("no app twice", titles(SearchRanker.emptyLayout(six, Arrays.asList(appRow("A1", "App"), appRow("A5", "App")), false)),
                 "A1 A2 A3 A4 A6 A5");
         check("few apps", titles(SearchRanker.emptyLayout(six.subList(0, 1), Arrays.asList(c1, f1), false)), "A1 C1 F1");

@@ -83,13 +83,35 @@ public final class SearchRanker {
      */
     public static List<SearchItem> onDevice(Context ctx, Query q) {
         List<SearchItem> cached = SearchIndex.cachedResults(q.lower);
-        if (cached != null) return new ArrayList<>(cached);
+        if (cached != null) return hidePastSearchesIfLocked(ctx, new ArrayList<>(cached));
         IndexSnapshot snap = SearchIndex.snap();
         List<SearchItem> out = onDevice(q, snap, SearchMemory.learned(), SearchMemory.recents(), predicted(ctx));
         if (!out.isEmpty() && snap.apps != null && snap.settings != null) {
-            SearchIndex.cacheResults(q.lower, new ArrayList<>(out));
+            SearchIndex.cacheResults(q.lower, new ArrayList<>(out)); // whole list: it is also used once unlocked
         }
+        return hidePastSearchesIfLocked(ctx, out);
+    }
+
+    /** Asks the system about the lock only when there is a past search to hide, so typing stays as fast. */
+    private static List<SearchItem> hidePastSearchesIfLocked(Context ctx, List<SearchItem> stage1) {
+        for (SearchItem i : stage1) {
+            if (isInAppSearch(i)) return isLocked(ctx) ? withoutPastSearches(stage1) : stage1;
+        }
+        return stage1;
+    }
+
+    /** Only for rows opened before (recents and stage 1): there every "Search in <app> for ..." row is an old search. */
+    static List<SearchItem> withoutPastSearches(List<SearchItem> rows) {
+        List<SearchItem> out = new ArrayList<>(rows);
+        out.removeIf(SearchRanker::isInAppSearch);
         return out;
+    }
+
+    private static boolean isInAppSearch(SearchItem i) { return "In-App".equals(i.badge); }
+
+    public static boolean isLocked(Context ctx) {
+        KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+        return km != null && km.isKeyguardLocked();
     }
 
     static List<SearchItem> onDevice(Query q, IndexSnapshot snap, LearnedRanking learned,
@@ -367,8 +389,7 @@ public final class SearchRanker {
             }
         }
 
-        KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
-        boolean locked = km != null && km.isKeyguardLocked();
+        boolean locked = isLocked(ctx);
         IndexSnapshot snap = SearchIndex.snap();
         List<SearchItem> recents = new ArrayList<>();
         boolean anyContact = false, anyFile = false;
@@ -401,10 +422,12 @@ public final class SearchRanker {
 
     /**
      * The empty-search rows, best first: apps, then up to 3 contacts and files, at least one of each when there
-     * is one. Other recents, then more apps, fill what is left. On the lock screen contacts and files stay hidden.
+     * is one. Other recents, then more apps, fill what is left. On the lock screen contacts, files and past
+     * searches stay hidden.
      * recents: newest first.
      */
     static List<SearchItem> emptyLayout(List<SearchItem> apps, List<SearchItem> recents, boolean locked) {
+        if (locked) recents = withoutPastSearches(recents);
         List<SearchItem> contacts = new ArrayList<>(), files = new ArrayList<>(), others = new ArrayList<>();
         Set<String> shownApps = new HashSet<>();
         for (SearchItem a : apps.subList(0, Math.min(EMPTY_ROWS - EMPTY_OTHER_ROWS, apps.size()))) shownApps.add(a.appPackage);

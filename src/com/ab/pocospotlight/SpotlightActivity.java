@@ -305,9 +305,8 @@ public class SpotlightActivity extends Activity {
         // Accessibility service also writes recent_items; reload so its entries show and aren't overwritten.
         SearchMemory.reloadRecents(this);
         SearchIndex.dropResults();
-        // Locked with search still open: redraw, so contact and file rows are not left on the lock screen.
-        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-        if (currentQuery.isEmpty() && km != null && km.isKeyguardLocked()) showEmptySuggestions();
+        // Locked with search still open: redraw, so rows the lock screen hides are not left from before.
+        if (SearchRanker.isLocked(this)) onQueryChanged(currentQuery);
         if (SearchIndex.snap().contacts == null) {
             IO_EXECUTOR.execute(() -> SearchIndex.buildMissing(getApplicationContext()));
         }
