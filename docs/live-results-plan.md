@@ -1,14 +1,14 @@
-# Plan: live app results above "Search in" rows
+# Plan: live results above the search rows
 
 Status: plan only, nothing is built. Checked against v1.3.0 and public API documentation on 2026-12-22. Nothing here was tried on the phone.
 
 ## Goal
 
-When you type a search and the internet is working, show real results from the app directly above its "Search in ... for ..." row. Without internet, search looks exactly as it does today.
+When you type a search and the internet is working, show real results directly above the row that searches there. **Google comes first** (above "Search Google for ..."), then YouTube (above "Search in YouTube for ..."). Without internet, search looks exactly as it does today.
 
 An earlier version of this plan predicted searches from your habits. That was dropped: nothing is predicted, and no search history is recorded.
 
-**Example.** You type "lofi beats". The list is drawn with the best match at the bottom, next to the search bar:
+**YouTube example.** You type "lofi beats". The list is drawn with the best match at the bottom, next to the search bar:
 
 | With internet | Without internet |
 |---|---|
@@ -20,9 +20,41 @@ An earlier version of this plan predicted searches from your habits. That was dr
 
 Other rows, such as "Search in Amazon", keep the places they have today. Tapping a video opens it in the YouTube app.
 
+## Google results (first)
+
+**Google has no search API you can sign up for now.** Its Custom Search JSON API is [closed to new customers and ends on January 1, 2027](https://developers.google.com/custom-search/v1/overview). The Google app does not hand its results to other apps either. These are the ways left:
+
+| Way | Real Google results? | Cost | Catch |
+|---|---|---|---|
+| **A. Google's own page in a panel** inside Spotlight | Yes | Free, no key | A small web page, not Spotlight-style rows; not signed in |
+| B. Rows from a service that copies Google, such as SerpApi | Yes, second-hand | [250 searches a month free](https://www.octoparse.com/blog/free-serp-api) | Your searches go to another company. Google [sued SerpApi, then dropped the case](https://seroundtable.com/google-drops-lawsuit-against-serpapi-42792.html) |
+| C. Rows from Brave Search | No, Brave's results | [$5 of free credit a month](https://api-dashboard.search.brave.com/documentation/pricing), about 1,000 searches | Not Google |
+| D. Gemini answers based on Google Search | An answer with links, not the results list | [Paid tier only](https://ai.google.dev/gemini-api/docs/pricing), 5,000 searches a month included | Billing must be on, and it has to write an answer first |
+| E. Search suggestions | No, only ways to finish your query | Free | Unofficial, and not results |
+
+**Recommendation: A.** It is the only one that is really Google, free and needs no key.
+
+**How the panel works**
+- It sits above "Search Google for ...", scrolls by itself and takes about 40% of the space above the keyboard. Expect to see one or two results at a time.
+- It uses Android's built-in web view, so there is no page reading or copying: Google's page is shown as Google made it.
+- It loads under the same conditions as YouTube below, with "Google" in place of "YouTube": a half-second pause, at least 3 letters, and either you named Google or nothing on the phone matched.
+- Tapping a result opens it in your browser or the matching app. Tapping the row still opens the Google app.
+- If the page fails to load within 5 seconds, the panel stays hidden.
+
+**Costs to measure on the phone before keeping it**
+
+| Concern | Handling |
+|---|---|
+| The first web view in a session can stall the screen | Create it only after the normal results are drawn, and time it. Drop the panel if typing stutters |
+| Memory | Free it when Spotlight has been closed for a minute or Android asks for memory |
+| Scrolling clashes with "swipe down to close" | A drag that starts on the panel belongs to the panel |
+| Google may show a consent page or a robot check | It appears in the panel like any page. If it happens often, choose B or C instead |
+
+The rest of this document covers YouTube, which comes second and shares the internet permission, the pause and the privacy rule.
+
 ## Which apps can show results
 
-Android does not let one app read another app's search results, so each app needs an official API. **Only YouTube is practical now.** Every other app keeps its plain "Search in" row.
+Android does not let one app read another app's search results, so each app needs an official API. **Among the apps with a "Search in" row, only YouTube is practical now.** Every other app keeps its plain "Search in" row.
 
 | App | Live results | Reason |
 |---|---|---|
@@ -44,7 +76,7 @@ Android's shared search is closed to normal apps: the permissions for it are [li
 | Latency | On-device results appear first, as today. Videos are added when they arrive |
 | Screen code | Good fit. `SpotlightActivity.onQueryChanged` already adds slower file results in a second stage and drops replies to old queries |
 | Phase 6 data | Not disturbed. A video tap opens YouTube, as the "Search in" row does |
-| Privacy | **The real cost.** The app has no internet permission today, and typed text would go to Google |
+| Privacy | **The real cost**, for both Google and YouTube. The app has no internet permission today, and typed text would go to Google |
 
 ## When it asks YouTube
 
@@ -101,8 +133,9 @@ YouTube's rules also ask for the results to be clearly marked as YouTube, and fo
 ## Steps
 
 1. **Lock-screen fix.** Empty search on the lock screen hides contacts and files, but not past "Search in YouTube for ..." rows, so an old search can be read without unlocking. Found by reading `emptySuggestions` and `emptyLayout`, not tried on the phone.
-2. **YouTube results** as above.
-3. **Use it for a week or two**, then decide on pictures or a second app. Add a shared structure for sources only when a second one is real.
+2. **Google panel**, after you choose a way from the table. Try it on the phone and measure it before going on.
+3. **YouTube results.**
+4. **Use it for a week or two**, then decide on pictures or a second app. Add a shared structure for sources only when a second one is real.
 
 ## Tests
 
@@ -114,7 +147,7 @@ YouTube's rules also ask for the results to be clearly marked as YouTube, and fo
 - Reading a saved YouTube reply, including an empty one and an error. `org.json` is only a stub in `android.jar`, so this test needs the real library on its classpath.
 - No past searches on the lock screen.
 
-**Can only be checked on the phone:** typing smoothness, how fast videos arrive on mobile data, Wi-Fi without internet, how it looks with the keyboard open, and videos opening in YouTube.
+**Can only be checked on the phone:** the whole Google panel, typing smoothness, how fast videos arrive on mobile data, Wi-Fi without internet, how it looks with the keyboard open, and videos opening in YouTube.
 
 ## Risks
 
