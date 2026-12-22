@@ -23,6 +23,7 @@ public final class ActionEntry {
     public static final int ACT_EXPORT_LOG = 19;
     public static final int ACT_WELLBEING = 20;
     public static final int ACT_APP_INFO = 21;
+    public static final int ACT_LIVE_GOOGLE = 22;
 
     public final String title;
     public final String titleLower;

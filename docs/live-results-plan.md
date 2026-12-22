@@ -1,6 +1,6 @@
 # Plan: live results above the search rows
 
-Status: plan only, nothing is built. Checked against v1.3.0 and public API documentation on 2026-12-22. Nothing here was tried on the phone.
+Status: the Google panel and the lock-screen fix are built and unit tested, but **not yet tried on the phone**. YouTube is not started. Sources were checked against public API documentation on 2026-12-22.
 
 ## Goal
 
@@ -32,25 +32,42 @@ Other rows, such as "Search in Amazon", keep the places they have today. Tapping
 | D. Gemini answers based on Google Search | An answer with links, not the results list | [Paid tier only](https://ai.google.dev/gemini-api/docs/pricing), 5,000 searches a month included | Billing must be on, and it has to write an answer first |
 | E. Search suggestions | No, only ways to finish your query | Free | Unofficial, and not results |
 
-**Recommendation: A.** It is the only one that is really Google, free and needs no key.
+**Chosen: A.** It is the only one that is really Google, free and needs no key.
 
-**How the panel works**
-- It sits above "Search Google for ...", scrolls by itself and takes about 40% of the space above the keyboard. Expect to see one or two results at a time.
-- It uses Android's built-in web view, so there is no page reading or copying: Google's page is shown as Google made it.
-- It loads under the same conditions as YouTube below, with "Google" in place of "YouTube": a half-second pause, at least 3 letters, and either you named Google or nothing on the phone matched.
-- Tapping a result opens it in your browser or the matching app. Tapping the row still opens the Google app.
-- If the page fails to load within 5 seconds, the panel stays hidden.
+**How the panel works (built)**
+- It sits above the result rows, scrolls by itself and takes 45% of the space above the search bar. For longer searches, "Search in ..." rows can sit between the panel and "Search Google for ...". The rows keep today's order, so Enter still opens the same thing.
+- It uses Android's built-in web view and shows Google's page as Google made it. Spotlight does not read or copy it.
+- It asks half a second after your last key, once apps, contacts and files have all been checked. The table below shows what is sent.
+- Tapping a result opens it in your browser or the matching app. Tapping the panel's title opens the search in the Google app. A page can never open another app without a tap.
+- While you keep typing, the last page stays, with its own search in the title, until the next one is ready.
+- If the page is not ready within 5 seconds, or the internet is not working, there is no panel.
+- **On by default.** Search for "Live Google Results" in Spotlight and tap it to switch it off or on.
 
-**Costs to measure on the phone before keeping it**
+| You type | Sent to Google? | Why |
+|---|---|---|
+| "lofi beats" | Yes | Nothing on the phone matches |
+| "whatsapp", or a contact's name | No | Found on the phone |
+| "asha on google" | Yes, as "asha" | Google is named |
+| "asha on wh" | No | Another app is being named |
+| "482913" or a phone number | No | Mostly digits: a code or a number |
+| A name that is not in your contacts | Yes | Nothing on the phone matches |
+
+Contacts can only be checked if Spotlight has the contacts permission. Scattered letters do not count as a match ("lofi" in "**Lo**cal **F**ile **I**nfo"), except for contacts, so a mistyped name stays on the phone.
+
+Google sees the search text, your IP address and its own cookies, which are kept inside the app. You are not signed in there. Searches are never written to Spotlight's log.
+
+**Code:** `search/LiveSearch.java` holds the rules above and is unit tested. `ui/LiveGooglePanel.java` is the panel. `SpotlightActivity.allResultsIn` connects them.
+
+**To measure on the phone before keeping it.** The debug export has two timings, "web view made in" and "Google page ready in".
 
 | Concern | Handling |
 |---|---|
-| The first web view in a session can stall the screen | Create it only after the normal results are drawn, and time it. Drop the panel if typing stutters |
-| Memory | Free it when Spotlight has been closed for a minute or Android asks for memory |
+| The first web view in a session can stall the screen | Created only after the normal results are drawn, and timed. Drop the panel if typing stutters |
+| Memory | Freed when Spotlight has been closed for a minute or Android asks for memory |
 | Scrolling clashes with "swipe down to close" | A drag that starts on the panel belongs to the panel |
 | Google may show a consent page or a robot check | It appears in the panel like any page. If it happens often, choose B or C instead |
 
-The rest of this document covers YouTube, which comes second and shares the internet permission, the pause and the privacy rule.
+The rest of this document covers YouTube, which comes second and is not built. It shares the internet permission, the pause and the privacy rule.
 
 ## Which apps can show results
 
@@ -76,7 +93,7 @@ Android's shared search is closed to normal apps: the permissions for it are [li
 | Latency | On-device results appear first, as today. Videos are added when they arrive |
 | Screen code | Good fit. `SpotlightActivity.onQueryChanged` already adds slower file results in a second stage and drops replies to old queries |
 | Phase 6 data | Not disturbed. A video tap opens YouTube, as the "Search in" row does |
-| Privacy | **The real cost**, for both Google and YouTube. The app has no internet permission today, and typed text would go to Google |
+| Privacy | **The real cost**, for both Google and YouTube. The app had no internet permission before the Google panel. Some typed text now goes to Google |
 
 ## When it asks YouTube
 
@@ -113,7 +130,6 @@ Rule 4 has to wait until contacts and files have both been checked. Otherwise a 
 
 | File | Change |
 |---|---|
-| `AndroidManifest.xml` | Add `INTERNET` and `ACCESS_NETWORK_STATE`. Android grants both without asking |
 | `SpotlightActivity` | Third stage after contacts and files; ignore the reply if the text has changed |
 | `SearchRanker` | A pure method that places up to 3 videos directly above the YouTube row. It also has to work for "/youtube ..." commands, which take a separate path today |
 | App info | On/off switch, API key box, and searches used today |
@@ -132,12 +148,12 @@ YouTube's rules also ask for the results to be clearly marked as YouTube, and fo
 
 ## Steps
 
-1. **Lock-screen fix.** Empty search on the lock screen hides contacts and files, but not past "Search in YouTube for ..." rows, so an old search can be read without unlocking. Found by reading `emptySuggestions` and `emptyLayout`, not tried on the phone.
-2. **Google panel**, after you choose a way from the table. Try it on the phone and measure it before going on.
+1. **Lock-screen fix (built).** Empty search on the lock screen hid contacts and files, but not past "Search in YouTube for ..." rows, so an old search could be read without unlocking. Found by reading `emptySuggestions` and `emptyLayout`, not tried on the phone.
+2. **Google panel (built).** Try it on the phone and measure it before going on.
 3. **YouTube results.**
 4. **Use it for a week or two**, then decide on pictures or a second app. Add a shared structure for sources only when a second one is real.
 
-## Tests
+## Tests for YouTube
 
 - Videos sit directly above the YouTube row, at most 3, and never above another app's row.
 - With no videos, the list is identical to today's.
@@ -145,7 +161,6 @@ YouTube's rules also ask for the results to be clearly marked as YouTube, and fo
 - A late reply for old text is dropped.
 - Offline, switched off, no key, locked, or limit reached: no request.
 - Reading a saved YouTube reply, including an empty one and an error. `org.json` is only a stub in `android.jar`, so this test needs the real library on its classpath.
-- No past searches on the lock screen.
 
 **Can only be checked on the phone:** the whole Google panel, typing smoothness, how fast videos arrive on mobile data, Wi-Fi without internet, how it looks with the keyboard open, and videos opening in YouTube.
 

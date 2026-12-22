@@ -277,6 +277,7 @@ public final class SearchIndex {
         list.add(new ActionEntry("Digital Wellbeing", "Screen time, unlocks and app opens", ActionEntry.ACT_WELLBEING));
         list.add(new ActionEntry("Spotlight App Info", "Version, prediction model, index, health and logs", ActionEntry.ACT_APP_INFO));
         list.add(new ActionEntry("Local Search Index", "Instant file search from an on-device index (toggle)", ActionEntry.ACT_LOCAL_INDEX));
+        list.add(new ActionEntry("Live Google Results", "Show Google's page while you type (toggle)", ActionEntry.ACT_LIVE_GOOGLE));
         list.add(new ActionEntry("Export Debug Log", "Save a diagnostics file to Downloads", ActionEntry.ACT_EXPORT_LOG));
         return list;
     }

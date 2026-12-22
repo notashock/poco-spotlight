@@ -401,7 +401,7 @@ public final class SearchRanker {
 
     /**
      * The empty-search rows, best first: apps, then up to 3 contacts and files, at least one of each when there
-     * is one. Other recents, then more apps, fill what is left. On the lock screen contacts and files stay hidden.
+     * is one. Other recents, then more apps, fill what is left. On the lock screen contacts, files and past searches stay hidden.
      * recents: newest first.
      */
     static List<SearchItem> emptyLayout(List<SearchItem> apps, List<SearchItem> recents, boolean locked) {
@@ -409,6 +409,7 @@ public final class SearchRanker {
         Set<String> shownApps = new HashSet<>();
         for (SearchItem a : apps.subList(0, Math.min(EMPTY_ROWS - EMPTY_OTHER_ROWS, apps.size()))) shownApps.add(a.appPackage);
         for (SearchItem r : recents) {
+            if (locked && "In-App".equals(r.badge)) continue; // its title shows what was searched
             if ("Contact".equals(r.badge)) contacts.add(r);
             else if ("File".equals(r.badge) || "Recent".equals(r.badge) || "Folder".equals(r.badge)) files.add(r);
             else if (!isAppRow(r) || shownApps.add(r.appPackage)) others.add(r);

@@ -27,6 +27,38 @@
             android:gravity="bottom"
             android:orientation="vertical">
 
+        <!-- Live Google results; LiveGooglePanel sets the height and adds the web view -->
+        <LinearLayout
+            android:id="@+id/live_google_card"
+            android:layout_width="match_parent"
+            android:layout_height="200dp"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/bg_card_espresso"
+            android:clickable="true"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/live_google_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:paddingStart="16dp"
+                android:paddingTop="9dp"
+                android:paddingEnd="16dp"
+                android:paddingBottom="9dp"
+                android:textColor="@color/sp_text_secondary"
+                android:textSize="12sp" />
+
+            <FrameLayout
+                android:id="@+id/live_google_holder"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1" />
+        </LinearLayout>
+
         <!-- Empty / Fetching State above Search Bar -->
         <LinearLayout
             android:id="@+id/google_fallback_card"

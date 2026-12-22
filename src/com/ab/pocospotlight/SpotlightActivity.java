@@ -98,6 +98,8 @@ public class SpotlightActivity extends Activity {
     private TextView googleFallbackTitle;
     private TextView googleFallbackSubtitle;
     private NowPlayingCard nowPlaying;
+    private LiveGooglePanel liveGoogle;
+    private long lastTypedAt;
 
     private final List<SearchItem> inMemoryResults = new ArrayList<>();
     private final List<SearchItem> contactResults = new ArrayList<>();
@@ -143,6 +145,7 @@ public class SpotlightActivity extends Activity {
         googleFallbackSubtitle = findViewById(R.id.google_fallback_subtitle);
 
         nowPlaying = new NowPlayingCard(this);
+        liveGoogle = new LiveGooglePanel(this, this::openGoogleSearch);
         setupWindowDim();
         setupKeyboardGlide();
 
@@ -307,7 +310,11 @@ public class SpotlightActivity extends Activity {
         SearchIndex.dropResults();
         // Locked with search still open: redraw, so contact and file rows are not left on the lock screen.
         KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-        if (currentQuery.isEmpty() && km != null && km.isKeyguardLocked()) showEmptySuggestions();
+        if (km != null && km.isKeyguardLocked()) {
+            liveGoogle.hide();
+            if (currentQuery.isEmpty()) showEmptySuggestions();
+        }
+        liveGoogle.resume();
         if (SearchIndex.snap().contacts == null) {
             IO_EXECUTOR.execute(() -> SearchIndex.buildMissing(getApplicationContext()));
         }
@@ -325,6 +332,7 @@ public class SpotlightActivity extends Activity {
         mainHandler.removeCallbacks(portraitFallbackRunnable);
         QuickballService.releasePortraitLock();
         nowPlaying.pause();
+        liveGoogle.pause();
     }
 
     @Override
@@ -340,6 +348,7 @@ public class SpotlightActivity extends Activity {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_BACKGROUND) { // not UI_HIDDEN: that fires on every close and wipes the caches
             iconCache.evictAll();
+            liveGoogle.release();
             SearchIndex.dropResults();
         }
     }
@@ -353,6 +362,7 @@ public class SpotlightActivity extends Activity {
             mainHandler.removeCallbacks(pendingIoTask);
         }
         destroySpeechRecognizer();
+        liveGoogle.release();
     }
 
     @Override
@@ -415,6 +425,7 @@ public class SpotlightActivity extends Activity {
 
     private void hideToBack() {
         hiddenToBack = true;
+        liveGoogle.closed();
         if (!moveTaskToBack(true)) {
             hiddenToBack = false;
             super.finish();
@@ -507,7 +518,7 @@ public class SpotlightActivity extends Activity {
                 swipeStartY = ev.getRawY();
                 swipeDragging = false;
                 // A list that can still scroll up keeps the gesture for scrolling.
-                swipeCandidate = !isTouchOnScrollableList(ev);
+                swipeCandidate = !isTouchOnScrollableList(ev) && !liveGoogle.contains(ev);
                 if (swipeVelocity != null) swipeVelocity.recycle();
                 swipeVelocity = VelocityTracker.obtain();
                 swipeVelocity.addMovement(ev);
@@ -943,6 +954,8 @@ public class SpotlightActivity extends Activity {
         final int seq = querySeq.incrementAndGet();
         if (fileQueryCancel != null) fileQueryCancel.cancel(); // stale MediaStore scan: stop it, don't queue behind it
         fileQueryCancel = null;
+        lastTypedAt = android.os.SystemClock.uptimeMillis();
+        liveGoogle.typing();
 
         inMemoryResults.clear();
         contactResults.clear();
@@ -951,6 +964,7 @@ public class SpotlightActivity extends Activity {
         if (rawQuery.isEmpty()) {
             isFetchingIo = false;
             pendingOpenCommand = false;
+            liveGoogle.hide();
             showEmptySuggestions();
             return;
         }
@@ -959,6 +973,7 @@ public class SpotlightActivity extends Activity {
         final SearchRanker.Query q = new SearchRanker.Query(rawQuery);
         if (q.text.isEmpty()) {
             isFetchingIo = false;
+            liveGoogle.hide();
             displayedResults.clear();
             resultsList.setVisibility(View.GONE);
             googleFallbackCard.setVisibility(View.GONE);
@@ -972,11 +987,13 @@ public class SpotlightActivity extends Activity {
                     SearchRanker.predicted(this)));
             isFetchingIo = false;
             rebuildAndRender(q);
+            allResultsIn();
             return;
         }
         if (SearchRanker.addSlashCommand(rawQuery, SearchIndex.snap(), inMemoryResults)) {
             isFetchingIo = false;
             rebuildAndRender(q);
+            allResultsIn();
             return;
         }
         inMemoryResults.addAll(SearchRanker.onDevice(this, q));
@@ -993,7 +1010,10 @@ public class SpotlightActivity extends Activity {
         rebuildAndRender(q);
 
         // Stage 2 (storage files, plus contacts from the DB only while the memory list is still loading)
-        if (!searchContacts && !searchFiles) return;
+        if (!searchContacts && !searchFiles) {
+            allResultsIn();
+            return;
+        }
         final AtomicInteger remainingTasks = new AtomicInteger((searchContacts ? 1 : 0) + (searchFiles ? 1 : 0));
         final android.os.CancellationSignal cancel = searchFiles ? new android.os.CancellationSignal() : null;
         fileQueryCancel = cancel;
@@ -1011,6 +1031,7 @@ public class SpotlightActivity extends Activity {
                         if (remainingTasks.decrementAndGet() == 0) {
                             isFetchingIo = false;
                             rebuildAndRender(q);
+                            allResultsIn();
                         }
                     });
                 });
@@ -1026,6 +1047,7 @@ public class SpotlightActivity extends Activity {
                     if (remainingTasks.decrementAndGet() == 0) {
                         isFetchingIo = false;
                         rebuildAndRender(q);
+                        allResultsIn();
                     }
                 });
             });
@@ -1033,6 +1055,14 @@ public class SpotlightActivity extends Activity {
         // The 60 ms pause batched keystrokes against MediaStore; the local index answers at once.
         boolean instant = !searchContacts && IndexSync.isActive() && SearchIndex.snap().filesReady();
         mainHandler.postDelayed(pendingIoTask, instant ? 0 : 60);
+    }
+
+    /** Nothing on the phone is still being searched, so it is known whether Google may be asked. */
+    private void allResultsIn() {
+        List<SearchItem> found = new ArrayList<>(inMemoryResults);
+        found.addAll(contactResults);
+        found.addAll(fileResults);
+        liveGoogle.settled(LiveSearch.googleQuery(currentQuery, found, SearchIndex.snap().apps), lastTypedAt);
     }
 
     private void showEmptySuggestions() {
@@ -1375,6 +1405,11 @@ public class SpotlightActivity extends Activity {
                     boolean indexOn = IndexSync.toggle(this);
                     SearchIndex.dropResults();
                     Toast.makeText(this, indexOn ? "Local Search Index: ON" : "Local Search Index: OFF", Toast.LENGTH_SHORT).show();
+                    return;
+                case ActionEntry.ACT_LIVE_GOOGLE:
+                    boolean liveOn = LiveGooglePanel.toggle(this);
+                    if (!liveOn) liveGoogle.release();
+                    Toast.makeText(this, liveOn ? "Live Google Results: ON" : "Live Google Results: OFF", Toast.LENGTH_SHORT).show();
                     return;
                 case ActionEntry.ACT_EXPORT_LOG:
                     Toast.makeText(this, "Saving debug log…", Toast.LENGTH_SHORT).show();
