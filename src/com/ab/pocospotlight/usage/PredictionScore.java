@@ -65,6 +65,31 @@ public final class PredictionScore {
         return out;
     }
 
+    /** Hit rate in % on one day, each place counting the same; -1 when some place has no openings that day. */
+    public static float average(Map<String, Integer> counts, long epochDay) {
+        float sum = 0;
+        for (Place p : Place.values()) {
+            int n = counts.getOrDefault(key(epochDay, p, "n"), 0);
+            if (n == 0) return -1;
+            sum += 100f * counts.getOrDefault(key(epochDay, p, "hit"), 0) / n;
+        }
+        return sum / Place.values().length;
+    }
+
+    /** Openings measured on one day: the most in any place, since not every opening counts everywhere. */
+    public static int openings(Map<String, Integer> counts, long epochDay) {
+        int most = 0;
+        for (Place p : Place.values()) most = Math.max(most, counts.getOrDefault(key(epochDay, p, "n"), 0));
+        return most;
+    }
+
+    /** The rule used before the predictor, averaged over the places in the same way. */
+    public static float averageBefore() {
+        double sum = 0;
+        for (Place p : Place.values()) sum += p.before;
+        return (float) (sum / Place.values().length);
+    }
+
     private static String key(long epochDay, Place p, String what) {
         return epochDay + "|" + p.name() + "|" + what;
     }

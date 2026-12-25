@@ -219,11 +219,26 @@ At each app opening, the prediction made just before is compared with the app th
 - **Worked example:** Quickball's five were A, B, C, D, E and you open D: 1 hit of 1. Then you open Z: 1 hit of 2, so 50%.
 - Difference from the replay: these are your openings since the update, however the app was opened, so a few days are needed before the numbers settle. They do not replace the Phase 6 replay.
 
+**Day by day:** the same counts as one bar per day, averaged over the four places. A day is left out until every place has been measured.
+
+## Learning curve (App info)
+
+The base weights are fixed, so the curve shows what really learns: the counts behind the signals (which app follows which, and when apps are used).
+
+- `usage/LearningCurve.java` takes the app openings Android still remembers (about 10 days) and replays them through a copy of the model that starts from zero. Each opening is predicted before it is learned from.
+- The openings are split into 10 equal parts, and each part is one point: the hit rate averaged over the four places, counted by the same rules as the live numbers.
+- The dashed line is the same openings predicted by the most recent apps alone. The gap between the lines is what learning adds.
+- **Worked example:** with 1,000 openings, point 1 covers openings 1 to 100 and point 10 covers 901 to 1,000. In made-up data, point 1 at 38% and the later half at 59%, with recent apps alone at 49%, means learning adds 10 points.
+- A curve that goes flat means more history no longer helps. Single points move by a few points through luck, so compare the halves, not neighbours.
+- `SwitchReplay` uses the same replay loop, so the app and the development tool cannot drift apart.
+- It is measured only when App info is opened and the saved curve is over a day old, on its own low-priority thread. Predictions never wait for it or read it, and nothing runs in the background otherwise.
+- It needs Usage access and more than 300 openings.
+
 ## Storage and rollback
 
-- New prefs in `spotlight_prefs`: `search_pick_positions` (Phase 1), `app_transitions` (Phase 3) and `prediction_scores` (live metrics). Existing keys keep their format.
+- New prefs in `spotlight_prefs`: `search_pick_positions` (Phase 1), `app_transitions` (Phase 3), `prediction_scores` (live metrics) and `learning_curve` (percentages only). Existing keys keep their format.
 - An older APK ignores the new keys. It would trim the longer recents list from Phase 2 back to 15 rows.
-- Usage data never leaves the phone, apart from the copy made over USB for the replay. The debug export adds only the search pick counts and the live metrics, both without app names.
+- Usage data never leaves the phone, apart from the copy made over USB for the replay. The debug export adds only the search pick counts, the live metrics and the learning curve, all without app names.
 
 ## Risks
 
