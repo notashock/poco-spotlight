@@ -171,6 +171,10 @@
         </receiver>
 
         <receiver
+            android:name=".WidgetTimer"
+            android:exported="false" />
+
+        <receiver
             android:name=".SpotlightWidgetProvider"
             android:exported="true"
             android:label="@string/widget_name">

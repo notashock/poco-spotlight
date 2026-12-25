@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Home screen rows of the apps the user is likely to open next; refreshed when the home screen appears. */
+/** Home screen rows of the apps the user is likely to open next; refreshed when the home screen appears, on unlock and every half hour. */
 public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     private static final int[] SLOTS = {R.id.tod_app_0, R.id.tod_app_1, R.id.tod_app_2, R.id.tod_app_3, R.id.tod_app_4,
@@ -37,8 +37,14 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager awm, int[] ids) {
+        WidgetTimer.sync(ctx);
         sLastPushed = null;
         refresh(ctx);
+    }
+
+    @Override
+    public void onDisabled(Context ctx) {
+        WidgetTimer.sync(ctx); // last one removed: stop the timer unless the other widget needs it
     }
 
     @Override
