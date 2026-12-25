@@ -27,6 +27,7 @@ src/com/ab/pocospotlight/
 ├── QuickballService                            floating ball with the swipe-to-switch app arc
 ├── MediaListenerService                        now-playing state for the search screen and clock widget
 ├── IdleIndexOptimizerService                   idle-time index upkeep and the automatic restart check
+├── WidgetTimer                                 half-hourly widget refresh that never wakes the phone
 ├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider, AwayTimeWidgetProvider   home-screen widgets
 ├── AwayTimeActivity                           a week of time away from the phone, opened from its widget
 ├── SpotlightApp, SpotlightFileProvider         app startup, file sharing for search results

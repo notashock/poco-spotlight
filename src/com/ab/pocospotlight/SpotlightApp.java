@@ -44,6 +44,7 @@ public class SpotlightApp extends Application {
         final Context app = this;
         SearchIndex.IO.execute(() -> {
             AppHealth.onProcessStart(app);
+            WidgetTimer.sync(app);
             recordAppChanges(app); // catches installs/removals made while this process wasn't running
         });
 
@@ -78,11 +79,11 @@ public class SpotlightApp extends Application {
             }
         }, pkgFilter);
 
-        // Unlocking ends a break, so the away time widget is brought up to date right then.
+        // Unlocking ends a break and may show the home screen, so both widgets are brought up to date right then.
         registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
-                SearchIndex.IO.execute(() -> AwayTimeWidgetProvider.refresh(app));
+                SearchIndex.IO.execute(() -> WidgetTimer.refreshWidgets(app));
             }
         }, new IntentFilter(Intent.ACTION_USER_PRESENT));
 
