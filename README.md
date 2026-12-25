@@ -33,7 +33,7 @@ src/com/ab/pocospotlight/
 ├── index/     the search index and its SQLite database, sync, files, contacts
 ├── usage/     time-of-day apps, usage history, Wellbeing stats, app install/remove history, foreground-app tracking
 ├── health/    restart decision (RestartPolicy), restart watchdog (AppHealth), debug log
-└── ui/        now-playing card
+└── ui/        now-playing card, app icon cache
 ```
 
 The top-level classes are the Android components named in the manifest. They stay in `com.ab.pocospotlight` on purpose: the phone stores their class names for widgets, accessibility and notification access, so moving them would switch those off after an update.

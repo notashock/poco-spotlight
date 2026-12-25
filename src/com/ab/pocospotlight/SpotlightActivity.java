@@ -36,7 +36,6 @@ import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.text.Editable;
 import android.text.TextWatcher;
-import android.util.LruCache;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -83,7 +82,6 @@ public class SpotlightActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicInteger querySeq = new AtomicInteger(0);
-    private static final LruCache<String, Drawable> iconCache = new LruCache<>(64);
 
     private View spotlightBackdrop;
     private View spotlightPanel;
@@ -338,7 +336,7 @@ public class SpotlightActivity extends Activity {
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_BACKGROUND) { // not UI_HIDDEN: that fires on every close and wipes the caches
-            iconCache.evictAll();
+            IconCache.forgetAll();
             SearchIndex.dropResults();
         }
     }
@@ -1463,15 +1461,7 @@ public class SpotlightActivity extends Activity {
     private SearchItem pendingCall;
 
     private Drawable whatsAppIcon() {
-        Drawable d = iconCache.get("com.whatsapp");
-        if (d == null) {
-            try {
-                d = getPackageManager().getApplicationIcon("com.whatsapp");
-                iconCache.put("com.whatsapp", d);
-            } catch (Exception ignored) {
-            }
-        }
-        return d;
+        return IconCache.SEARCH.get(getPackageManager(), "com.whatsapp", null);
     }
 
     private void callContact(SearchItem item) {
@@ -1563,16 +1553,7 @@ public class SpotlightActivity extends Activity {
             if (icon == null && item.appPackage != null && !item.appPackage.isEmpty()) {
                 // Per-activity icon for apps, so Phone and Contacts (same package) look different.
                 android.content.ComponentName cn = (("App".equals(item.badge) || "Suggested".equals(item.badge)) && item.intent != null) ? item.intent.getComponent() : null;
-                String iconKey = cn != null ? cn.flattenToShortString() : item.appPackage;
-                icon = iconCache.get(iconKey);
-                if (icon == null) {
-                    try {
-                        icon = cn != null ? getPackageManager().getActivityIcon(cn)
-                                : getPackageManager().getApplicationIcon(item.appPackage);
-                        iconCache.put(iconKey, icon);
-                    } catch (Exception ignored) {
-                    }
-                }
+                icon = IconCache.SEARCH.get(getPackageManager(), item.appPackage, cn);
             }
             if (icon == null && item.iconResId != 0) {
                 icon = getDrawable(item.iconResId);

@@ -2,6 +2,7 @@ package com.ab.pocospotlight;
 
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.ui.IconCache;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -47,6 +48,13 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         refresh(ctx);
     }
 
+    /** Background thread. Draws the rows again when this app is in them; pkg null = every icon may have changed. */
+    static synchronized void iconsChanged(Context ctx, String pkg) {
+        if (pkg != null && !sShown.contains(pkg)) return;
+        sLastPushed = null; // same apps, new pictures
+        refresh(ctx);
+    }
+
     /** Pushes new rows only when the apps or a widget's size class changed. Called from several threads. */
     public static synchronized void refresh(Context ctx) {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
@@ -73,7 +81,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
             Bitmap icon = null;
             if (launch != null) {
                 try {
-                    icon = toBitmap(pm.getApplicationIcon(apps.get(i)), size);
+                    icon = toBitmap(IconCache.load(pm, apps.get(i), launch.getComponent()), size);
                 } catch (Exception ignored) {
                 }
             }
