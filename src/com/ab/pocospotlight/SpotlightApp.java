@@ -33,6 +33,7 @@ public class SpotlightApp extends Application {
         final Context app = this;
         SearchIndex.IO.execute(() -> {
             AppHealth.onProcessStart(app);
+            UpdateService.sync(app);
             recordAppChanges(app); // catches installs/removals made while this process wasn't running
         });
 

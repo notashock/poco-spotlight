@@ -5,6 +5,7 @@ Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso
 ## Features
 - **5×1 Minimal Espresso Clock Widget**: Bold sans-serif-black system clock, date (EEE, d MMM), and time-of-day greeting (Good Morning / Good Afternoon / Good Evening / Good Night). Tapping the widget opens Spotlight Search.
 - **Away Time Widget**: How long you have been away from the phone since 6 AM, after the Nothing OS 5 widget. The bar runs from 6 AM to midnight and fills with time away; the needle is the time now. Resizes from 4×2 down to 2×2; tapping it shows the week. Needs Usage access.
+- **Automatic Updates**: Once a day, while the phone is idle, Spotlight looks for a newer GitHub release and installs it. Allow it once in App info → Updates, where you can also check by hand or turn it off. This is the only thing Spotlight uses the internet for, and it sends no personal data.
 - **Spotlight Search Overlay**:
   - **Priority Hierarchy**: Apps → Contacts → Deep System Settings → Recent-folder & Storage Files → Google Web Fallback.
   - **Smart Matching**: Partial/fuzzy subsequence matching, separator-agnostic multi-word matching (e.g. "offer letter" matches hclofferletter), and number ↔ word cross-matching (1 ↔ one).
@@ -26,6 +27,7 @@ src/com/ab/pocospotlight/
 ├── QuickballService                            floating ball with the swipe-to-switch app arc
 ├── MediaListenerService                        now-playing state for the search screen and clock widget
 ├── IdleIndexOptimizerService                   idle-time index upkeep and the automatic restart check
+├── UpdateService, UpdateReceiver              daily update job and the installer's answer
 ├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider, AwayTimeWidgetProvider   home-screen widgets
 ├── AwayTimeActivity                           a week of time away from the phone, opened from its widget
 ├── SpotlightApp, SpotlightFileProvider         app startup, file sharing for search results
@@ -33,6 +35,7 @@ src/com/ab/pocospotlight/
 ├── index/     the search index and its SQLite database, sync, files, contacts
 ├── usage/     time-of-day apps, usage history, Wellbeing stats, app install/remove history, foreground-app tracking
 ├── health/    restart decision (RestartPolicy), restart watchdog (AppHealth), debug log
+├── update/    in-app updates: rules (UpdatePolicy), download and install (AppUpdater)
 └── ui/        now-playing card
 ```
 
@@ -40,6 +43,17 @@ The top-level classes are the Android components named in the manifest. They sta
 
 ## Versions
 `versionName` in `AndroidManifest.xml` is the release number: 1.3.1 is released as tag `v1.3.1`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
+
+Installed copies update themselves from the latest GitHub release, so each release must have:
+
+| Part | Rule | If it is wrong |
+|---|---|---|
+| Tag | `v` + `versionName`, higher than the last one | phones see no update |
+| APK file name | `SpotlightSearch.apk` | the check reports an error |
+| `versionCode` | higher than the last one | phones refuse the file |
+| Signing key | the same key as before | Android refuses the file |
+
+Drafts and pre-releases are ignored.
 
 ## Build
 Requires Android SDK `build-tools` (`aapt2`, `d8`, `zipalign`, `apksigner`), `platforms/android-34/android.jar`, and JDK 17+.
