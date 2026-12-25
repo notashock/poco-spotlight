@@ -9,6 +9,7 @@ Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso
   - **Priority Hierarchy**: Apps → Contacts → Deep System Settings → Recent-folder & Storage Files → Google Web Fallback.
   - **Smart Matching**: Partial/fuzzy subsequence matching, separator-agnostic multi-word matching (e.g. "offer letter" matches hclofferletter), and number ↔ word cross-matching (1 ↔ one).
   - **Self-Learning Ranking**: Remembers frequently opened apps and query-to-item associations, plus prioritizes files from recently opened folders.
+  - **Now-Playing Card**: Appears on the empty search screen only while music plays. If you pause it there it stays until search closes, so you can resume.
   - **Local Voice Search**: Auto-starts on-device SpeechRecognizer with live partial streaming and cancels automatically if you start typing.
   - **Enter-to-Launch**: Pressing Enter opens the top-most matched app.
   - **Storage File Search**: Direct SpotlightFileProvider (content://com.ab.pocospotlight.files) for opening PDFs, images, videos, audio, docs, and archives.
@@ -33,7 +34,7 @@ src/com/ab/pocospotlight/
 ├── index/     the search index and its SQLite database, sync, files, contacts
 ├── usage/     time-of-day apps, usage history, Wellbeing stats, app install/remove history, foreground-app tracking
 ├── health/    restart decision (RestartPolicy), restart watchdog (AppHealth), debug log
-└── ui/        now-playing card
+└── ui/        now-playing card and the rule for when it shows
 ```
 
 The top-level classes are the Android components named in the manifest. They stay in `com.ab.pocospotlight` on purpose: the phone stores their class names for widgets, accessibility and notification access, so moving them would switch those off after an update.
