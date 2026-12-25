@@ -32,6 +32,8 @@ public final class SwitchSuggestions {
     private static final String KEY_TRANSITIONS = "app_transitions";
     private static final String KEY_TRAINED = "app_transitions_trained";
     private static final String KEY_SCORES = "prediction_scores";
+    private static final String KEY_CURVE = "learning_curve";
+    private static final long CURVE_MS = 24 * 3_600_000L; // measured again when older
     private static final int BUBBLES = 5;
     // Below the 50 points between apps and device actions, and below one earlier pick (78): own choices still win.
     private static final int MAX_SEARCH_BONUS = 40;
@@ -104,6 +106,8 @@ public final class SwitchSuggestions {
         public boolean trained;             // the first training from the usage history is done
         public long lastMs = -1;            // time the latest prediction took, -1 = none yet
         public Map<String, Integer> next;   // the latest home screen prediction, best first; empty = none
+        public LearningCurve curve;         // null = not measured yet
+        public boolean curveDue;            // refreshCurve would measure it (again)
     }
 
     /** Any thread. Reads saved data only, so it never waits for or delays a prediction. */
@@ -114,9 +118,49 @@ public final class SwitchSuggestions {
         m.pairs = TimeOfDayUsage.parse(prefs.getString(KEY_TRANSITIONS, "")).size();
         m.trained = prefs.getBoolean(KEY_TRAINED, false);
         m.lastMs = lastMs;
+        m.curve = LearningCurve.parse(prefs.getString(KEY_CURVE, null));
+        m.curveDue = UsageHistory.hasAccess(ctx)
+                && (m.curve == null || Math.abs(System.currentTimeMillis() - m.curve.madeAtMs) > CURVE_MS);
         Snapshot h = home;
         m.next = h != null && SpotlightAccessibilityService.isEnabled() ? h.widgetApps : java.util.Collections.emptyMap();
         return m;
+    }
+
+    private static boolean measuringCurve; // guarded by the class lock, like curveDone
+    private static Runnable curveDone;
+
+    /**
+     * Measures the learning curve again from Android's usage history. Only App info asks for it, when the saved
+     * one is old: it takes seconds, on its own low-priority thread, so predictions never wait for it.
+     * done runs on that thread once a new curve is saved; a later caller's replaces it.
+     */
+    public static synchronized void refreshCurve(Context context, Runnable done) {
+        curveDone = done;
+        if (measuringCurve) return;
+        measuringCurve = true;
+        Context ctx = context.getApplicationContext();
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            boolean saved = false;
+            try {
+                long t0 = System.nanoTime();
+                LearningCurve c = LearningCurve.measure(UsageHistory.switches(ctx, HOME),
+                        java.time.ZoneId.systemDefault(), System.currentTimeMillis());
+                ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_CURVE, c.serialize()).apply();
+                saved = true;
+                android.util.Log.i("SpotlightUsage", "learning curve from " + c.openings + " openings in "
+                        + (System.nanoTime() - t0) / 1_000_000 + " ms");
+            } catch (Throwable t) {
+                DebugLog.e("usage", "learning curve failed", t);
+            }
+            Runnable then;
+            synchronized (SwitchSuggestions.class) {
+                measuringCurve = false;
+                then = curveDone;
+                curveDone = null;
+            }
+            if (saved && then != null) then.run();
+        }, "spotlight-curve").start();
     }
 
     /** For the debug export: one line per place. */
@@ -129,6 +173,7 @@ public final class SwitchSuggestions {
             int[] t = PredictionScore.total(m.scores, today, p);
             sb.append(p.label).append(": ").append(t[0]).append(" of ").append(t[1]).append('\n');
         }
+        if (m.curve != null) sb.append("learning curve (openings; made at; model %; recents only %): ").append(m.curve.serialize()).append('\n');
         return sb.toString();
     }
 

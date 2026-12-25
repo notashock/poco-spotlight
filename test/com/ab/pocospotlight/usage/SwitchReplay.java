@@ -2,16 +2,11 @@ package com.ab.pocospotlight.usage;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.time.Instant;
 import java.time.ZoneId;
-import java.time.ZonedDateTime;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -49,27 +44,10 @@ public final class SwitchReplay {
 
     static List<Case> cases(List<SwitchPredictor.Switch> switches, ZoneId zone) {
         List<Case> out = new ArrayList<>();
-        List<String> recents = new ArrayList<>();
-        Map<String, Integer> transitions = new HashMap<>(), live = new HashMap<>(), base = new HashMap<>();
-        SwitchPredictor.Switch prev = null;
-        for (SwitchPredictor.Switch s : switches) {
-            ZonedDateTime t = Instant.ofEpochMilli(s.start).atZone(zone);
-            long day = t.toLocalDate().toEpochDay();
-            if (prev != null) {
-                Map<String, Integer> usage = TimeOfDayUsage.combine(live, base);
-                Set<String> onScreen = s.viaHome ? Collections.emptySet() : Collections.singleton(prev.pkg);
-                SwitchPredictor.Candidates c = SwitchPredictor.candidates(recents, transitions, prev.pkg, usage,
-                        day, t.getHour(), onScreen);
-                int timeRank = TimeOfDayUsage.top(usage, day, t.getHour(), 20, null).indexOf(s.pkg);
-                out.add(new Case(c, c.apps.indexOf(s.pkg), s.viaHome, prev.pkg.equals(s.pkg), timeRank < 0 ? 99 : timeRank));
-                SwitchPredictor.recordTransition(transitions, prev.pkg, s.pkg);
-            }
-            recents.remove(s.pkg);
-            recents.add(0, s.pkg);
-            TimeOfDayUsage.record(live, day, t.getHour(), s.pkg);
-            TimeOfDayUsage.addForeground(base, s.start, Math.min(s.end, s.start + WellbeingStats.MAX_SESSION_MS), s.pkg, zone);
-            prev = s;
-        }
+        LearningCurve.replay(switches, zone, (c, s, reopened, usage, day, hour) -> {
+            int timeRank = TimeOfDayUsage.top(usage, day, hour, 20, null).indexOf(s.pkg);
+            out.add(new Case(c, c.apps.indexOf(s.pkg), s.viaHome, reopened, timeRank < 0 ? 99 : timeRank));
+        });
         return out;
     }
 
