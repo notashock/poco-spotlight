@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ab.pocospotlight"
-    android:versionCode="94"
-    android:versionName="1.3.1">
+    android:versionCode="95"
+    android:versionName="1.4.0">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -25,6 +25,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Only for updating Spotlight itself from its GitHub releases (update/AppUpdater). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
@@ -90,6 +95,15 @@
             android:name=".IdleIndexOptimizerService"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".UpdateService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <receiver
+            android:name=".UpdateReceiver"
+            android:exported="false" />
 
         <service
             android:name=".QuickballService"
@@ -169,6 +183,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/away_time_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".WidgetTimer"
+            android:exported="false" />
 
         <receiver
             android:name=".SpotlightWidgetProvider"

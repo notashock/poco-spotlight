@@ -19,8 +19,9 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * The now-playing card on the empty search screen: follows the active media session and the music
- * volume while the screen is in front. The screen only calls resume / pause / show / hide.
+ * The now-playing card on the empty search screen: appears while music plays (see PlayerVisibility),
+ * and follows the active media session and the music volume while the screen is in front.
+ * The screen only calls resume / pause / show / hide.
  */
 public final class NowPlayingCard {
 
@@ -31,24 +32,85 @@ public final class NowPlayingCard {
     private final SeekBar mediaVolumeSeek;
     private final TextView mediaVolumePct;
 
-    /** Screen came to the front: follow volume, and reconnect the player link pause() dropped. */
+    private boolean inFront;
+    private boolean emptySearch;
+    /** On screen at some point since search came to the front; cleared when it leaves. */
+    private boolean shownThisTime;
+
+    /** Screen came to the front: follow volume and players, which pause() dropped. */
     public void resume() {
+        inFront = true;
         listenForVolume(true);
-        if (card != null && card.getVisibility() == View.VISIBLE) syncMediaVolumeBar();
+        listenForPlayback(true);
+        if (isVisible()) syncVolumeUi();
+        if (emptySearch) refreshMediaSession();
     }
 
     public void pause() {
+        inFront = false;
+        shownThisTime = false;
+        listenForPlayback(false);
         releaseMediaSession();
         listenForVolume(false);
     }
 
+    /** The search box is empty: the card may appear, if music plays. Before resume() it only notes that. */
     public void show() {
-        syncMediaVolumeBar();
-        if (card != null) card.setVisibility(View.VISIBLE);
+        emptySearch = true;
+        if (inFront) refreshMediaSession();
     }
 
     public void hide() {
+        emptySearch = false;
         if (card != null) card.setVisibility(View.GONE);
+    }
+
+    private boolean isVisible() {
+        return card != null && card.getVisibility() == View.VISIBLE;
+    }
+
+    /** Shows or hides the card for the current player; fills it in just before it appears. */
+    private void updateVisibility() {
+        if (card == null || !emptySearch) return; // hide() already took it off the screen
+        android.media.session.PlaybackState st = mediaController != null ? mediaController.getPlaybackState() : null;
+        AudioManager am = (AudioManager) act.getSystemService(Context.AUDIO_SERVICE);
+        boolean show = PlayerVisibility.shouldShow(emptySearch, mediaAccess, mediaController != null,
+                st != null ? st.getState() : PlayerVisibility.STATE_UNKNOWN,
+                am != null && am.isMusicActive(), shownThisTime);
+        shownThisTime = show; // false once its player closes: the next one has to be playing to appear
+        if (show == isVisible()) return;
+        if (show) {
+            syncVolumeUi();
+            bindMediaSession();
+        }
+        card.setVisibility(show ? View.VISIBLE : View.GONE);
+    }
+
+    // Music that starts while search is already open. The session list does not report a paused player
+    // resuming, and nothing about sessions is readable without Notification access; this covers both.
+    private final AudioManager.AudioPlaybackCallback playbackCallback = new AudioManager.AudioPlaybackCallback() {
+        @Override
+        public void onPlaybackConfigChanged(List<android.media.AudioPlaybackConfiguration> configs) {
+            if (!emptySearch || isVisible()) return;
+            mainHandler.removeCallbacks(playbackCheck);
+            mainHandler.postDelayed(playbackCheck, 300); // the player reports its state just after the sound starts
+        }
+    };
+    private final Runnable playbackCheck = () -> {
+        if (inFront && emptySearch && !isVisible()) refreshMediaSession();
+    };
+    private boolean playbackCallbackOn;
+
+    private void listenForPlayback(boolean on) {
+        AudioManager am = (AudioManager) act.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null || on == playbackCallbackOn) return;
+        playbackCallbackOn = on;
+        if (on) {
+            am.registerAudioPlaybackCallback(playbackCallback, mainHandler);
+        } else {
+            am.unregisterAudioPlaybackCallback(playbackCallback);
+            mainHandler.removeCallbacks(playbackCheck);
+        }
     }
 
     private android.media.session.MediaController mediaController;
@@ -56,10 +118,13 @@ public final class NowPlayingCard {
     private final android.media.session.MediaController.Callback mediaCallback =
             new android.media.session.MediaController.Callback() {
                 @Override
-                public void onMetadataChanged(android.media.MediaMetadata metadata) { bindMediaSession(); }
+                public void onMetadataChanged(android.media.MediaMetadata metadata) { if (isVisible()) bindMediaSession(); }
 
                 @Override
-                public void onPlaybackStateChanged(android.media.session.PlaybackState state) { updatePlayPauseIcon(); }
+                public void onPlaybackStateChanged(android.media.session.PlaybackState state) {
+                    updateVisibility();
+                    updatePlayPauseIcon();
+                }
 
                 @Override
                 public void onSessionDestroyed() { refreshMediaSession(); }
@@ -104,7 +169,7 @@ public final class NowPlayingCard {
         if (mediaVolumeSeek != null && am != null) {
             int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             mediaVolumeSeek.setMax(Math.max(1, max));
-            syncMediaVolumeBar();
+            syncVolumeUi();
             mediaVolumeSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
                 public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
@@ -124,11 +189,6 @@ public final class NowPlayingCard {
                 public void onStopTrackingTouch(SeekBar seekBar) {}
             });
         }
-    }
-
-    private void syncMediaVolumeBar() {
-        syncVolumeUi();
-        refreshMediaSession();
     }
 
     private void syncVolumeUi() {
@@ -185,7 +245,7 @@ public final class NowPlayingCard {
             }
             for (android.media.session.MediaController c : sessions) {
                 android.media.session.PlaybackState st = c.getPlaybackState();
-                if (st != null && st.getState() == android.media.session.PlaybackState.STATE_PLAYING) { next = c; break; }
+                if (st != null && PlayerVisibility.isPlaying(st.getState())) { next = c; break; }
                 if (next == null) next = c;
             }
         } catch (SecurityException e) {
@@ -198,7 +258,8 @@ public final class NowPlayingCard {
             mediaController = next;
             if (next != null) next.registerCallback(mediaCallback, mainHandler);
         }
-        bindMediaSession();
+        if (isVisible()) bindMediaSession();
+        updateVisibility();
     }
 
     private boolean sessionsListenerOn;

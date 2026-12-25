@@ -3,6 +3,7 @@ package com.ab.pocospotlight;
 import com.ab.pocospotlight.index.*;
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.update.AppUpdater;
 
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
@@ -752,10 +753,17 @@ public class WellbeingActivity extends Activity {
         String apps, contacts, files, version, updated = "";
         final List<String[]> index = new ArrayList<>();
         final List<String[]> health = new ArrayList<>();
+        final List<String[]> update = new ArrayList<>();
+        String newRelease; // null when up to date
+        boolean autoUpdate, canInstall;
         final List<String[]> access = new ArrayList<>();
         final List<String[]> accuracy = new ArrayList<>();
         final List<String[]> learned = new ArrayList<>();
         int measured;
+        final float[] daily = new float[PredictionScore.KEEP_DAYS]; // hit rate in %, oldest day first; -1 = none
+        final int[] dailyOpenings = new int[PredictionScore.KEEP_DAYS];
+        LearningCurve curve;
+        boolean curveDue, usageAccess;
         boolean predicted; // suggested holds the model's ranking, not just this hour's usual apps
         final List<String[]> suggested = new ArrayList<>();
         List<String> restarts, changes, optimizer, diag;
@@ -775,6 +783,9 @@ public class WellbeingActivity extends Activity {
             main.post(() -> {
                 if (seq != infoSeq || isFinishing()) return;
                 bindInfo(in, infoPane.getChildCount() == 0);
+                if (in.curveDue) SwitchSuggestions.refreshCurve(app, () -> main.post(() -> {
+                    if (!isFinishing() && !isDestroyed() && tab == 1) loadInfo();
+                }));
             });
         });
     }
@@ -812,6 +823,14 @@ public class WellbeingActivity extends Activity {
         } catch (Exception e) {
             in.version = "Version unknown";
         }
+        in.newRelease = AppUpdater.available(ctx);
+        in.autoUpdate = AppUpdater.isAuto(ctx);
+        in.canInstall = AppUpdater.canInstall(ctx);
+        long checked = AppUpdater.checkedAt(ctx);
+        in.update.add(new String[]{"Status", AppUpdater.status(ctx)});
+        in.update.add(new String[]{"Last checked", checked == 0 ? "Never" : AppHealth.ago(checked) + " ago"});
+        in.update.add(new String[]{"Automatic updates", !in.autoUpdate ? "Off"
+                : in.canInstall ? "On, once a day while idle" : "On, but installing isn't allowed yet"});
         long last = AppHealth.lastRestartAt(ctx);
         long[] mem = AppHealth.phoneMemory(ctx);
         String listeners = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
@@ -837,6 +856,14 @@ public class WellbeingActivity extends Activity {
             in.accuracy.add(new String[]{p.label, t[1] == 0 ? "-" : Math.round(100f * t[0] / t[1]) + "%",
                     Math.round(p.tested) + "%", Math.round(p.before) + "%"});
         }
+        for (int i = 0; i < in.daily.length; i++) {
+            long day = today - in.daily.length + 1 + i;
+            in.daily[i] = PredictionScore.average(model.scores, day);
+            in.dailyOpenings[i] = PredictionScore.openings(model.scores, day);
+        }
+        in.curve = model.curve;
+        in.curveDue = model.curveDue;
+        in.usageAccess = UsageHistory.hasAccess(ctx);
         in.learned.add(new String[]{"App pairs learned", String.valueOf(model.pairs)});
         in.learned.add(new String[]{"Trained from history", model.trained ? "Yes" : "Not yet"});
         in.learned.add(new String[]{"Last prediction took", model.lastMs < 0 ? "-" : model.lastMs + " ms, in the background"});
@@ -895,6 +922,7 @@ public class WellbeingActivity extends Activity {
         infoPane.removeAllViews();
 
         infoPane.addView(versionCard(in), cardLp());
+        infoPane.addView(updateCard(in), cardLp());
 
         LinearLayout tiles = new LinearLayout(this);
         String[][] t = {{"Apps indexed", in.apps}, {"Contacts", in.contacts}, {"Files", in.files}};
@@ -1022,6 +1050,46 @@ public class WellbeingActivity extends Activity {
         return c;
     }
 
+    private View updateCard(Info in) {
+        LinearLayout c = card();
+        c.addView(cardTitle("Updates"));
+        c.addView(table(new String[]{"Item", "Value"}, new float[]{0.42f, 0.58f}, in.update, ""));
+        if (!in.canInstall) {
+            c.addView(button("Allow Spotlight to install updates", v -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    Toast.makeText(this, "Open Settings and allow Spotlight under Install unknown apps",
+                            Toast.LENGTH_LONG).show();
+                }
+            }));
+        }
+        if (in.newRelease != null && in.canInstall) {
+            c.addView(button("Update to " + in.newRelease, v -> runUpdater("Updating. Spotlight closes to finish.",
+                    app -> AppUpdater.update(app, true, () -> false))));
+        } else {
+            c.addView(button("Check for updates", v -> runUpdater("Checking…", AppUpdater::check)));
+        }
+        c.addView(button(in.autoUpdate ? "Turn off automatic updates" : "Turn on automatic updates", v -> {
+            AppUpdater.setAuto(getApplicationContext(), !in.autoUpdate);
+            loadInfo();
+        }));
+        return c;
+    }
+
+    /** Network work gets its own thread: SearchIndex.IO also serves search. */
+    private void runUpdater(String message, java.util.function.Consumer<Context> work) {
+        final Context app = getApplicationContext();
+        Toast.makeText(app, message, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            work.accept(app);
+            main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) loadInfo();
+            });
+        }, "spotlight-update").start();
+    }
+
     /** How well the next-app prediction does, what it has learned, and the weights it uses. */
     private View modelCard(Info in) {
         LinearLayout c = card();
@@ -1034,12 +1102,12 @@ public class WellbeingActivity extends Activity {
         c.addView(note);
         c.addView(table(new String[]{"Place", "Live", "Test", "Before"}, new float[]{0.38f, 0.17f, 0.22f, 0.23f},
                 in.accuracy, ""));
-        TextView foot = text(12, cText3, false);
-        foot.setText("Test: the model on 9.6 days of past use. Before: the old rule on the same days.");
-        foot.setPadding(dp(2), dp(6), 0, 0);
-        c.addView(foot);
+        c.addView(small("Test: the model on 9.6 days of past use. Before: the old rule on the same days."));
 
-        c.addView(sectionLabel("Learning"));
+        addDaily(c, in);
+        addCurve(c, in);
+
+        c.addView(sectionLabel("What it has learned"));
         c.addView(table(new String[]{"Item", "Value"}, new float[]{0.5f, 0.5f}, in.learned, ""));
 
         c.addView(sectionLabel("Weights"));
@@ -1056,7 +1124,90 @@ public class WellbeingActivity extends Activity {
             rows.add(row);
         }
         c.addView(table(new String[]{"Signal", "Ball", "Search", "Widget"}, new float[]{0.38f, 0.17f, 0.22f, 0.23f}, rows, ""));
+        c.addView(small("Fixed. Only the counts behind the signals keep learning."));
         return c;
+    }
+
+    private TextView small(String s) {
+        TextView t = text(12, cText3, false);
+        t.setText(s);
+        t.setPadding(dp(2), dp(6), 0, 0);
+        return t;
+    }
+
+    /** Live hit rate per day, averaged over the four places. */
+    private void addDaily(LinearLayout c, Info in) {
+        int latest = -1;
+        for (int i = 0; i < in.daily.length; i++) if (in.daily[i] >= 0) latest = i;
+        if (latest < 0) return; // the note above already says that live results are still to come
+        c.addView(sectionLabel("Live, day by day"));
+        BarsView bars = new BarsView(this);
+        LocalDate first = LocalDate.now().minusDays(in.daily.length - 1);
+        bars.labels = new String[in.daily.length];
+        float[] shown = new float[in.daily.length];
+        for (int i = 0; i < shown.length; i++) {
+            bars.labels[i] = String.valueOf(first.plusDays(i).getDayOfMonth());
+            shown[i] = Math.max(0, in.daily[i]);
+        }
+        DateTimeFormatter date = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault());
+        bars.tip = i -> first.plusDays(i).format(date) + (in.daily[i] < 0 ? "  not measured"
+                : "  " + Math.round(in.daily[i]) + "% of " + in.dailyOpenings[i] + " openings");
+        float before = PredictionScore.averageBefore();
+        bars.full = 100;
+        bars.setAverage(before, "");
+        bars.setValues(shown, false);
+        bars.setContentDescription("Live hit rate per day. Latest: " + Math.round(in.daily[latest]) + "%");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(140));
+        lp.topMargin = dp(4);
+        c.addView(bars, lp);
+        c.addView(small("Average of the four places; a full bar is 100%. Dashed: the old rule in the test, " + Math.round(before) + "%. Tap a day for its number."));
+    }
+
+    /** The replay of this phone's own history by a model that starts from zero. */
+    private void addCurve(LinearLayout c, Info in) {
+        c.addView(sectionLabel("Learning curve"));
+        LearningCurve k = in.curve;
+        if (k == null || k.openings == 0) {
+            c.addView(small(!in.usageAccess ? "Needs Usage access, to read past app openings."
+                    : in.curveDue ? "Measuring from this phone's usage history. This can take half a minute."
+                    : "Not enough history yet: it needs more than " + LearningCurve.MIN_OPENINGS + " app openings."));
+            return;
+        }
+        float start = k.model[0], now = LearningCurve.settled(k.model), plain = LearningCurve.settled(k.recentsOnly);
+        CurveView v = new CurveView(this, k);
+        v.setContentDescription("Learning curve. First openings " + Math.round(start) + "%, later half " + Math.round(now)
+                + "%, recent apps only " + Math.round(plain) + "%");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(180));
+        lp.topMargin = dp(4);
+        c.addView(v, lp);
+        LinearLayout key = new LinearLayout(this);
+        key.setPadding(dp(2), dp(4), 0, 0);
+        key.addView(keyItem("With learning", cAccent));
+        key.addView(keyItem("Recent apps only", cText3));
+        c.addView(key);
+        c.addView(table(new String[]{"Hit rate", "Value"}, new float[]{0.7f, 0.3f}, java.util.Arrays.asList(
+                new String[]{"First " + k.openingsAt(0) + " openings", percent(start)},
+                new String[]{"Later half of them", percent(now)},
+                new String[]{"Later half, recent apps only", percent(plain)}), ""));
+        c.addView(small("A copy of the model starts from zero and goes through your last " + k.openings
+                + " app openings in order, guessing each one before it learns from it. Average of the four places."));
+    }
+
+    private static String percent(float v) {
+        return v < 0 ? "-" : Math.round(v) + "%";
+    }
+
+    private View keyItem(String s, int color) {
+        TextView t = text(12, cText2, false);
+        t.setText(s);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setColor(color);
+        dot.setCornerRadius(dp(2));
+        dot.setSize(dp(14), dp(4));
+        t.setCompoundDrawablesWithIntrinsicBounds(dot, null, null, null);
+        t.setCompoundDrawablePadding(dp(6));
+        t.setPadding(0, 0, dp(16), 0);
+        return t;
     }
 
     /** A card that opens and closes on a tap on its title. Closed at first; stays as left when the tab refreshes. */
@@ -1679,6 +1830,7 @@ public class WellbeingActivity extends Activity {
         IntFunction<String> tip;
         java.util.function.IntConsumer listener;
         int barColor = cAccent;
+        float full; // the value of a full bar; 0 = the highest bar is full
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1756,7 +1908,7 @@ public class WellbeingActivity extends Activity {
             for (float v : fit(from, n)) maxFrom = Math.max(maxFrom, v);
             for (float v : to) maxTo = Math.max(maxTo, v);
             if (avg > 0) maxTo = Math.max(maxTo, avg);
-            float max = lerp(maxFrom > 0 ? maxFrom : maxTo, maxTo, t);
+            float max = full > 0 ? full : lerp(maxFrom > 0 ? maxFrom : maxTo, maxTo, t);
             float topPad = tip != null ? dp(26) : dp(2);
             float bottomPad = labels != null ? dp(20) : 0;
             float chartH = getHeight() - topPad - bottomPad;
@@ -1831,6 +1983,112 @@ public class WellbeingActivity extends Activity {
                 default:
                     return true;
             }
+        }
+    }
+
+    /** The learning curve on a 0 to 100% scale: the model as a solid line, recent apps only dashed. Touch shows a point. */
+    private final class CurveView extends View {
+        private final LearningCurve k;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final DashPathEffect dash = new DashPathEffect(new float[]{dp(5), dp(4)}, 0);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private final RectF r = new RectF();
+        private int touched = -1;
+        private final Runnable clearTip = () -> {
+            touched = -1;
+            invalidate();
+        };
+
+        CurveView(Context c, LearningCurve k) {
+            super(c);
+            this.k = k;
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeCap(Paint.Cap.ROUND);
+            line.setStrokeJoin(Paint.Join.ROUND);
+            txt.setTextSize(sp(11));
+        }
+
+        private float left() { return txt.measureText("100%") + dp(8); }
+
+        /** A point stands at the number of openings the model had seen by then; 0 openings is the left edge. */
+        private float x(int i) {
+            return left() + (getWidth() - left() - dp(6)) * k.openingsAt(i) / k.openings;
+        }
+
+        private float y(float percent) {
+            float top = dp(30), bottom = getHeight() - dp(20);
+            return bottom - (bottom - top) * percent / 100f;
+        }
+
+        private void draw(Canvas canvas, float[] v, int color, boolean dashed) {
+            path.rewind();
+            boolean on = false;
+            for (int i = 0; i < v.length; i++) {
+                if (v[i] < 0) continue;
+                if (on) path.lineTo(x(i), y(v[i]));
+                else path.moveTo(x(i), y(v[i]));
+                on = true;
+            }
+            line.setColor(color);
+            line.setStrokeWidth(dp(dashed ? 1.6f : 2.6f));
+            line.setPathEffect(dashed ? dash : null);
+            canvas.drawPath(path, line);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            txt.setTextSize(sp(11));
+            txt.setColor(cText3);
+            txt.setTextAlign(Paint.Align.LEFT);
+            p.setColor(cTrack);
+            for (int g = 0; g <= 100; g += 25) {
+                canvas.drawRect(left(), y(g), getWidth(), y(g) + Math.max(1, dp(0.8f)), p);
+                if (g % 50 == 0) canvas.drawText(g + "%", 0, y(g) + sp(4), txt);
+            }
+            canvas.drawText("0", left(), getHeight() - dp(4), txt);
+            txt.setTextAlign(Paint.Align.RIGHT);
+            canvas.drawText(k.openings + " openings", getWidth(), getHeight() - dp(4), txt);
+            if (touched >= 0) canvas.drawRect(x(touched) - dp(0.5f), y(100), x(touched) + dp(0.5f), y(0), p);
+            draw(canvas, k.recentsOnly, cText3, true);
+            draw(canvas, k.model, cAccent, false);
+            for (int i = 0; i < k.model.length; i++) {
+                if (k.model[i] < 0) continue;
+                p.setColor(cCard); // a ring, so the dot stands off the line
+                canvas.drawCircle(x(i), y(k.model[i]), dp(i == touched ? 6.5f : 4.5f), p);
+                p.setColor(cAccent);
+                canvas.drawCircle(x(i), y(k.model[i]), dp(i == touched ? 5 : 3), p);
+            }
+            if (touched < 0) return;
+            String s = "At " + k.openingsAt(touched) + ": " + percent(k.model[touched]) + ", recent only " + percent(k.recentsOnly[touched]);
+            txt.setTextSize(sp(12));
+            txt.setTextAlign(Paint.Align.CENTER);
+            float tw = txt.measureText(s) + dp(16);
+            float at = Math.max(0, Math.min(getWidth() - tw, x(touched) - tw / 2));
+            r.set(at, 0, at + tw, dp(22));
+            p.setColor(cText);
+            canvas.drawRoundRect(r, dp(11), dp(11), p);
+            txt.setColor(cBg);
+            canvas.drawText(s, at + tw / 2, dp(15.5f), txt);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_UP) postDelayed(clearTip, 2200);
+            else if (action == MotionEvent.ACTION_CANCEL) clearTip.run();
+            else if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                removeCallbacks(clearTip);
+                int near = 0;
+                for (int i = 1; i < k.model.length; i++) if (Math.abs(x(i) - e.getX()) < Math.abs(x(near) - e.getX())) near = i;
+                if (near != touched) {
+                    touched = near;
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                    invalidate();
+                }
+            }
+            return true;
         }
     }
 

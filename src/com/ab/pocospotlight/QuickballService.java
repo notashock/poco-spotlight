@@ -3,6 +3,7 @@ package com.ab.pocospotlight;
 import com.ab.pocospotlight.usage.SwitchSuggestions;
 import com.ab.pocospotlight.search.*;
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.ui.IconCache;
 
 import android.app.KeyguardManager;
 import android.app.Service;
@@ -604,14 +605,7 @@ public class QuickballService extends Service {
             bubble.setElevation(dp(10));
             Drawable icon = null;
             if (!pkg.isEmpty()) {
-                icon = iconCache.get(pkg);
-                if (icon == null) {
-                    try {
-                        icon = pm.getApplicationIcon(pkg);
-                        iconCache.put(pkg, icon);
-                    } catch (Exception ignored) {
-                    }
-                }
+                icon = IconCache.QUICKBALL.get(pm, pkg, launcherEntry(badge, uri));
             }
             if (icon != null) {
                 bubble.setImageDrawable(icon);
@@ -711,7 +705,15 @@ public class QuickballService extends Service {
         return R.drawable.ic_search;
     }
 
-    private final android.util.LruCache<String, Drawable> iconCache = new android.util.LruCache<>(16);
+    /** The launcher entry an app bubble opens, so its icon matches the home screen; null for other bubbles. */
+    private static android.content.ComponentName launcherEntry(String badge, String intentUri) {
+        if (!"App".equals(badge) && !"Suggested".equals(badge)) return null;
+        try {
+            return Intent.parseUri(intentUri, Intent.URI_INTENT_SCHEME).getComponent();
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+    }
 
     /** Bubble whose angle is nearest the finger, or -1 if the finger is too close to the ball. */
     private int pickBubbleAt(float rawX, float rawY, int minDist, double maxDiffDeg) {

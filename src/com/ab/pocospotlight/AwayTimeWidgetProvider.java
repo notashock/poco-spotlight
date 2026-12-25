@@ -20,7 +20,7 @@ import android.widget.RemoteViews;
 /**
  * Time spent away from the phone today, after the Nothing OS 5 widget. The bar is the day from 6 AM to
  * midnight, filled by the time away; the needle under it is now, so the gap between them is time on the
- * phone. Redrawn on unlock, when the home screen appears and every half hour. Tapping opens the week.
+ * phone. Redrawn on unlock, when the home screen appears and every half hour (WidgetTimer). Tapping opens the week.
  */
 public class AwayTimeWidgetProvider extends AppWidgetProvider {
 
@@ -30,7 +30,13 @@ public class AwayTimeWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager awm, int[] ids) {
+        WidgetTimer.sync(ctx);
         refreshFromReceiver(ctx);
+    }
+
+    @Override
+    public void onDisabled(Context ctx) {
+        WidgetTimer.sync(ctx); // last one removed: stop the timer unless the other widget needs it
     }
 
     @Override

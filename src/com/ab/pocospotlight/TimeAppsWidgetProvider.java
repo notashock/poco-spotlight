@@ -2,6 +2,7 @@ package com.ab.pocospotlight;
 
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.ui.IconCache;
 
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
@@ -24,7 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Home screen rows of the apps the user is likely to open next; refreshed when the home screen appears. */
+/** Home screen rows of the apps the user is likely to open next; refreshed when the home screen appears, on unlock and every half hour. */
 public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     private static final int[] SLOTS = {R.id.tod_app_0, R.id.tod_app_1, R.id.tod_app_2, R.id.tod_app_3, R.id.tod_app_4,
@@ -37,13 +38,26 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager awm, int[] ids) {
+        WidgetTimer.sync(ctx);
         sLastPushed = null;
         refresh(ctx);
     }
 
     @Override
+    public void onDisabled(Context ctx) {
+        WidgetTimer.sync(ctx); // last one removed: stop the timer unless the other widget needs it
+    }
+
+    @Override
     public void onAppWidgetOptionsChanged(Context ctx, AppWidgetManager awm, int id, Bundle options) {
         sLastPushed = null; // resized: the row count may change
+        refresh(ctx);
+    }
+
+    /** Background thread. Draws the rows again when this app is in them; pkg null = every icon may have changed. */
+    static synchronized void iconsChanged(Context ctx, String pkg) {
+        if (pkg != null && !sShown.contains(pkg)) return;
+        sLastPushed = null; // same apps, new pictures
         refresh(ctx);
     }
 
@@ -73,7 +87,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
             Bitmap icon = null;
             if (launch != null) {
                 try {
-                    icon = toBitmap(pm.getApplicationIcon(apps.get(i)), size);
+                    icon = toBitmap(IconCache.load(pm, apps.get(i), launch.getComponent()), size);
                 } catch (Exception ignored) {
                 }
             }

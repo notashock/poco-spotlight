@@ -48,6 +48,14 @@ public class PredictionScoreTest {
         check("reopened: widget counts", total(m, 100, Place.WIDGET), "[2, 4]");
         check("reopened: Quickball does not", total(m, 100, Place.QUICKBALL), "[1, 4]");
 
+        // One day over all places: 1/4, 0/4, 1/4 and 2/4 give (25 + 0 + 25 + 50) / 4.
+        check("average of the places", PredictionScore.average(m, 100), 25f);
+        check("openings that day", PredictionScore.openings(m, 100), 4);
+        check("no openings, no average", PredictionScore.average(m, 101), -1f);
+        Map<String, Integer> away = new HashMap<>();
+        PredictionScore.record(away, 100, "d", false, false, bubbles, search, widget);
+        check("widget never on screen: no average", PredictionScore.average(away, 100), -1f);
+
         // Survives saving; old days drop out and damaged entries do no harm.
         m = TimeOfDayUsage.parse(TimeOfDayUsage.serialize(m));
         check("saved and loaded", total(m, 100, Place.WIDGET), "[2, 4]");
