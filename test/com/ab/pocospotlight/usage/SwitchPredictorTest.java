@@ -96,6 +96,15 @@ public class SwitchPredictorTest {
         check("search bonus: best first, in proportion", three.bonuses(new double[]{2, 3, 1, 1}, 40).toString(),
                 "{best=40, low=20, none=0}");
 
+        // The Security app is left out of the widget only, and the next best app takes its place.
+        String security = "com.miui.securitycenter";
+        List<String> withSecurity = Arrays.asList(security, "chat", "mail");
+        SwitchPredictor.Candidates sec = SwitchPredictor.candidates(withSecurity, NONE, null, NONE, 20000, 9, Collections.emptySet());
+        double[] widget = SwitchPredictor.weightsFor(SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET);
+        check("no Security app in the widget", sec.bonuses(widget, 100, SwitchPredictor.WIDGET_HIDDEN).toString(), "{chat=100, mail=67}");
+        check("search still gets it", sec.bonuses(widget, 40).containsKey(security), true);
+        check("Quickball still gets it", sec.apps.get(sec.bubbles(W, 5).get(0)), security);
+
         // Widget places, two per row here.
         java.util.function.Function<String, List<String>> l = v -> v.isEmpty() ? new java.util.ArrayList<>() : java.util.Arrays.asList(v.split(" "));
         check("first time: best first", SwitchPredictor.keepPlaces(l.apply(""), l.apply("a b c d"), 2).toString(), "[a, b, c, d]");

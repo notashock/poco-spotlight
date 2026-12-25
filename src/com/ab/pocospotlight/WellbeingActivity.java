@@ -842,9 +842,10 @@ public class WellbeingActivity extends Activity {
         in.learned.add(new String[]{"Last prediction took", model.lastMs < 0 ? "-" : model.lastMs + " ms, in the background"});
 
         in.predicted = !model.next.isEmpty();
+        java.util.Set<String> hidden = new java.util.HashSet<>(SwitchPredictor.WIDGET_HIDDEN); // as in the widget
+        hidden.add(ctx.getPackageName());
         Map<String, Integer> next = in.predicted ? model.next : TimeOfDayUsage.scored(UsageHistory.load(ctx), today,
-                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), 10,
-                java.util.Collections.singleton(ctx.getPackageName()));
+                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY), 10, hidden);
         for (Map.Entry<String, Integer> e : next.entrySet()) {
             if (in.suggested.size() == 10) break;
             String label = e.getKey();

@@ -193,6 +193,7 @@ The base weights and priorities never change here; only learned counts do.
 - `rankedForNow` uses the snapshot built when the home screen appears; otherwise today's list. Empty slots are filled from today's list.
 - The best 5 apps fill the first row and the next 5 the second.
 - An app that stays in its row keeps its slot; only replaced apps change.
+- The phone's built-in Security app (`com.miui.securitycenter`) is never shown; the next best app takes its slot. It is removed after scoring, so training, Quickball and search are unaffected.
 - When Quickball is off, app switches are not added to recents, so the prediction uses only the last app instead of an old list.
 - Refresh when a new home-screen snapshot is ready, instead of on every app opened. Keep the refreshes for the 30-minute timer, resizing and usage-access changes.
 - Make `refresh` synchronized, because it would also run on the background thread.
