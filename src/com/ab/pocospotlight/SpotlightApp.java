@@ -45,6 +45,7 @@ public class SpotlightApp extends Application {
         SearchIndex.IO.execute(() -> {
             AppHealth.onProcessStart(app);
             WidgetTimer.sync(app);
+            UpdateService.sync(app);
             recordAppChanges(app); // catches installs/removals made while this process wasn't running
         });
 

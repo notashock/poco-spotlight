@@ -3,6 +3,7 @@ package com.ab.pocospotlight;
 import com.ab.pocospotlight.index.*;
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.update.AppUpdater;
 
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
@@ -752,6 +753,9 @@ public class WellbeingActivity extends Activity {
         String apps, contacts, files, version, updated = "";
         final List<String[]> index = new ArrayList<>();
         final List<String[]> health = new ArrayList<>();
+        final List<String[]> update = new ArrayList<>();
+        String newRelease; // null when up to date
+        boolean autoUpdate, canInstall;
         final List<String[]> access = new ArrayList<>();
         final List<String[]> accuracy = new ArrayList<>();
         final List<String[]> learned = new ArrayList<>();
@@ -819,6 +823,14 @@ public class WellbeingActivity extends Activity {
         } catch (Exception e) {
             in.version = "Version unknown";
         }
+        in.newRelease = AppUpdater.available(ctx);
+        in.autoUpdate = AppUpdater.isAuto(ctx);
+        in.canInstall = AppUpdater.canInstall(ctx);
+        long checked = AppUpdater.checkedAt(ctx);
+        in.update.add(new String[]{"Status", AppUpdater.status(ctx)});
+        in.update.add(new String[]{"Last checked", checked == 0 ? "Never" : AppHealth.ago(checked) + " ago"});
+        in.update.add(new String[]{"Automatic updates", !in.autoUpdate ? "Off"
+                : in.canInstall ? "On, once a day while idle" : "On, but installing isn't allowed yet"});
         long last = AppHealth.lastRestartAt(ctx);
         long[] mem = AppHealth.phoneMemory(ctx);
         String listeners = Settings.Secure.getString(ctx.getContentResolver(), "enabled_notification_listeners");
@@ -910,6 +922,7 @@ public class WellbeingActivity extends Activity {
         infoPane.removeAllViews();
 
         infoPane.addView(versionCard(in), cardLp());
+        infoPane.addView(updateCard(in), cardLp());
 
         LinearLayout tiles = new LinearLayout(this);
         String[][] t = {{"Apps indexed", in.apps}, {"Contacts", in.contacts}, {"Files", in.files}};
@@ -1035,6 +1048,46 @@ public class WellbeingActivity extends Activity {
         }
         c.addView(words, new LinearLayout.LayoutParams(0, -2, 1f));
         return c;
+    }
+
+    private View updateCard(Info in) {
+        LinearLayout c = card();
+        c.addView(cardTitle("Updates"));
+        c.addView(table(new String[]{"Item", "Value"}, new float[]{0.42f, 0.58f}, in.update, ""));
+        if (!in.canInstall) {
+            c.addView(button("Allow Spotlight to install updates", v -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    Toast.makeText(this, "Open Settings and allow Spotlight under Install unknown apps",
+                            Toast.LENGTH_LONG).show();
+                }
+            }));
+        }
+        if (in.newRelease != null && in.canInstall) {
+            c.addView(button("Update to " + in.newRelease, v -> runUpdater("Updating. Spotlight closes to finish.",
+                    app -> AppUpdater.update(app, true, () -> false))));
+        } else {
+            c.addView(button("Check for updates", v -> runUpdater("Checking…", AppUpdater::check)));
+        }
+        c.addView(button(in.autoUpdate ? "Turn off automatic updates" : "Turn on automatic updates", v -> {
+            AppUpdater.setAuto(getApplicationContext(), !in.autoUpdate);
+            loadInfo();
+        }));
+        return c;
+    }
+
+    /** Network work gets its own thread: SearchIndex.IO also serves search. */
+    private void runUpdater(String message, java.util.function.Consumer<Context> work) {
+        final Context app = getApplicationContext();
+        Toast.makeText(app, message, Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            work.accept(app);
+            main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) loadInfo();
+            });
+        }, "spotlight-update").start();
     }
 
     /** How well the next-app prediction does, what it has learned, and the weights it uses. */
