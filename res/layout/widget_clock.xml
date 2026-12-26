@@ -22,6 +22,7 @@
             android:id="@+id/clock_time"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:maxLines="1"
             android:fontFamily="sans-serif-black"
             android:format12Hour="h:mm"
             android:format24Hour="HH:mm"
@@ -82,6 +83,7 @@
 
             <TextClock
                 android:id="@+id/clock_date"
+                android:maxLines="1"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
@@ -94,6 +96,7 @@
                 android:textSize="11sp" />
 
             <TextView
+                android:id="@+id/clock_search_hint"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"

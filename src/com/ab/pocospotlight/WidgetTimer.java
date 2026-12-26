@@ -13,18 +13,19 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 
 /**
- * Half-hourly refresh of the apps and away time widgets that never wakes the phone. The system's own timer
- * (updatePeriodMillis) does wake it, day and night, so both widgets keep that at 0. Unlocking refreshes them too.
+ * Half-hourly refresh of the apps widget and both away time widgets that never wakes the phone. The system's own timer
+ * (updatePeriodMillis) does wake it, day and night, so they keep that at 0. Unlocking refreshes them too.
  */
 public class WidgetTimer extends BroadcastReceiver {
 
-    /** Any thread. Runs the timer while one of the two widgets is on the home screen, and stops it otherwise. */
+    /** Any thread. Runs the timer while one of these widgets is on the home screen, and stops it otherwise. */
     static void sync(Context ctx) {
         AlarmManager am = ctx.getSystemService(AlarmManager.class);
         if (am == null) return;
         PendingIntent tick = PendingIntent.getBroadcast(ctx, 50, new Intent(ctx, WidgetTimer.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        if (!placed(ctx, TimeAppsWidgetProvider.class) && !placed(ctx, AwayTimeWidgetProvider.class)) {
+        if (!placed(ctx, TimeAppsWidgetProvider.class) && !placed(ctx, AwayTimeWidgetProvider.class)
+                && !placed(ctx, AwayCompareWidgetProvider.class)) {
             am.cancel(tick);
             return;
         }
@@ -37,6 +38,7 @@ public class WidgetTimer extends BroadcastReceiver {
     static void refreshWidgets(Context ctx) {
         TimeAppsWidgetProvider.refresh(ctx);
         AwayTimeWidgetProvider.refresh(ctx);
+        AwayCompareWidgetProvider.refresh(ctx);
     }
 
     @Override

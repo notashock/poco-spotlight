@@ -3,6 +3,7 @@ package com.ab.pocospotlight.usage;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -43,6 +44,34 @@ public final class AwayTimeHistory {
         }
         AwayTime.fill(days, out, now);
         return days;
+    }
+
+    private static final String PREFS = "away_usual";
+    /** Android keeps about ten days of events. */
+    private static final int LOOK_BACK = 10;
+
+    /** Today so far with the usual to hold it against. */
+    public static final class Comparison {
+        public AwayTime.Day today;
+        public long epochDay;
+        public AwayUsual usual;
+    }
+
+    /** Reads only today's events, except the first time each day, when the days finished since are added. */
+    public static synchronized Comparison compare(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        Comparison c = new Comparison();
+        c.epochDay = AwayTime.dateAt(System.currentTimeMillis(), ZoneId.systemDefault()).toEpochDay();
+        c.usual = AwayUsual.parse(prefs.getString("days", ""));
+        boolean due = prefs.getLong("added_on", -1) != c.epochDay;
+        AwayTime.Day[] days = load(ctx, due ? LOOK_BACK : 1);
+        c.today = days[days.length - 1];
+        if (due) {
+            for (int i = 0; i < days.length - 1; i++) c.usual.add(c.epochDay - (days.length - 1 - i), days[i]);
+        }
+        c.usual.trim(c.epochDay);
+        if (due) prefs.edit().putString("days", c.usual.serialize()).putLong("added_on", c.epochDay).apply();
+        return c;
     }
 
     private AwayTimeHistory() {}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:innerRadiusRatio="2.45"
+    android:shape="ring"
+    android:thicknessRatio="13"
+    android:useLevel="false">
+    <size android:width="200dp" android:height="200dp" />
+    <solid android:color="@color/away_ring" />
+</shape>
