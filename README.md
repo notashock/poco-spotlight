@@ -53,10 +53,10 @@ The top-level classes are the Android components named in the manifest. They sta
 ANDROID_JAR=<sdk>/platforms/android-34/android.jar BUILD_TOOLS=<sdk>/build-tools/34.0.0 water-app/build.sh
 ```
 
-This leaves `build/water/WaterReminder-unsigned.apk` for `apksigner`. Always sign it with the same key, or an update won't install over the old version. With both apps on one phone, turn the reminder on in only one of them: they keep separate logs and would both block.
+This leaves `build/water/WaterReminder-unsigned.apk` for `apksigner`. The signed app is attached to the Spotlight release as `WaterReminder.apk`; its own version is in `water-app/AndroidManifest.xml`. Always sign it with the same key, or an update won't install over the old version. With both apps on one phone, turn the reminder on in only one of them: they keep separate logs and would both block.
 
 ## Versions
-`versionName` in `AndroidManifest.xml` is the release number: 1.4.1 is released as tag `v1.4.1`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
+`versionName` in `AndroidManifest.xml` is the release number: 1.5.0 is released as tag `v1.5.0`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
 
 Installed copies update themselves from the latest GitHub release, so each release must have:
 
