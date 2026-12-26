@@ -11,7 +11,7 @@ public class WaterService extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
-        WaterGate.attach(this, new Intent(this, WaterActivity.class));
+        WaterGate.attach(this);
     }
 
     @Override

@@ -186,11 +186,6 @@
                 android:resource="@xml/away_time_widget_info" />
         </receiver>
 
-        <!-- The buttons of the water notification. -->
-        <receiver
-            android:name=".water.WaterNotice"
-            android:exported="false" />
-
         <receiver
             android:name=".WidgetTimer"
             android:exported="false" />

@@ -74,46 +74,6 @@ public class WaterLogTest {
         w.due(NOON, DAY, 22);
         check("a question ends with its day", WaterLog.decode(w.encode()).due(NOON, DAY + 1, 3), false);
 
-        // ---- the user's settings
-        w = on();
-        check("strict unless changed", w.style, WaterLog.Style.STRICT);
-        w.setHours(9, 18);
-        check("own hours: too early", w.due(NOON, DAY, 8), false);
-        check("own hours: too late", w.due(NOON, DAY, 18), false);
-        check("own hours: from the first", w.due(NOON, DAY, 9), true);
-        w = on();
-        w.setHours(9, 17);
-        check("fewer hours: more often", w.gapMs(), HOUR);
-        w.setGapMinutes(30);
-        w.drink(NOON, DAY);
-        check("own gap: quiet before", w.due(NOON + 29 * MIN, DAY, 12), false);
-        check("own gap: asks after", w.due(NOON + 30 * MIN, DAY, 12), true);
-        w = on();
-        w.setHours(0, 24);
-        check("until midnight", w.due(NOON, DAY, 23), true);
-        for (int[] h : new int[][]{{9, 9}, {-1, 9}, {9, 25}}) {
-            boolean refused = false;
-            try {
-                w.setHours(h[0], h[1]);
-            } catch (IllegalArgumentException e) {
-                refused = true;
-            }
-            check("impossible hours " + h[0] + " to " + h[1], refused, true);
-        }
-
-        // ---- "later" postpones, it does not answer
-        w = on();
-        w.due(NOON, DAY, 12);
-        w.answer(WaterLog.Answer.LATER, NOON, DAY, 12);
-        check("later: quiet for 10 minutes", w.due(NOON + 9 * MIN, DAY, 12), false);
-        check("later: still waiting", w.pending(), true);
-        check("later: teaches nothing", w.answers(), 0);
-        check("later: kept over a restart", WaterLog.decode(w.encode()).due(NOON + 9 * MIN, DAY, 12), false);
-        check("later: asks again", w.due(NOON + 10 * MIN, DAY, 12), true);
-        check("later: setting the clock back does not buy quiet", w.due(NOON - HOUR, DAY, 12), true);
-        w.answer(DRANK, NOON + 10 * MIN, DAY, 12);
-        check("answered", w.pending(), false);
-
         // ---- learning
         check("8 of 10 near", answered(15, 8, 2, DAY).nearPercent(15), 75);
         check("8 of 10 near: asks", answered(15, 8, 2, DAY).due(NOON, DAY + 1, 15), true);
@@ -173,18 +133,13 @@ public class WaterLogTest {
         // ---- saving
         w = answered(15, 3, 1, DAY);
         w.setBottle(750);
-        w.style = WaterLog.Style.NOTIFY;
         w.ring = true;
-        w.vibrate = true;
-        w.setGapMinutes(90);
-        w.setHours(8, 24);
         w.refill();
         empty(w, 3);
         w.drink(NOON, DAY);
         check("round trip", WaterLog.decode(w.encode()).encode(), w.encode());
-        WaterLog r = WaterLog.decode(w.encode());
-        check("settings are kept", r.style + " " + r.ring + " " + r.vibrate + " " + r.gapMinutes() + " " + r.startHour() + " " + r.endHour(), "NOTIFY true true 90 8 24");
-        check("bad settings are skipped", WaterLog.decode("style X\nhours 20 5\ngap -1").gapMs(), 2 * HOUR);
+        check("ring and vibrate are kept", WaterLog.decode(w.encode()).ring + " " + WaterLog.decode(w.encode()).vibrate, "true false");
+        check("and are off by default", new WaterLog().ring || new WaterLog().vibrate, false);
         check("nothing saved yet", WaterLog.decode(null).goalMl, 2000);
         check("bad lines are skipped", WaterLog.decode("goal 0\nper x\nhour 99 1 1 1\nhour\n\nbottle 750").bottleMl(), 750);
         check("zero sizes are refused", WaterLog.decode("goal 0\nbottle 0\nper 0").gapMs(), 2 * HOUR);

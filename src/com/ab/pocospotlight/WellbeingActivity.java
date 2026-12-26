@@ -98,7 +98,7 @@ public class WellbeingActivity extends Activity {
     private Look look;
 
     public static final String EXTRA_TAB = "tab";
-    static final int TAB_USAGE = 0, TAB_INFO = 1, TAB_WATER = 2; // values of EXTRA_TAB; Water sits in the middle
+    private static final int TAB_USAGE = 0, TAB_INFO = 1, TAB_WATER = 2; // values of EXTRA_TAB; Water sits in the middle
     private int tab;
     private int infoSeq;
     private final Set<String> openSections = new HashSet<>(); // App info cards the user expanded
