@@ -51,10 +51,34 @@ public class WaterLogTest {
         return w;
     }
 
+    /** Two weeks of refills: 500 ml at 10 and 15 o'clock from Monday to Friday, 1 L every evening and at the weekend. */
+    private static WaterLog twoBottles() {
+        WaterLog w = on();
+        w.setBottle(0, 1000);
+        w.setBottle(1, 500);
+        for (long d = SATURDAY + 2 - 14; d < SATURDAY + 2; d++) {
+            boolean weekend = d == SATURDAY || d == SATURDAY + 1 || d == SATURDAY - 7 || d == SATURDAY - 6;
+            for (int hour : new int[]{10, 15, 21}) {
+                w.pickBottle(weekend || hour == 21 ? 0 : 1, at(d, hour), d, hour);
+                w.refill(at(d, hour), d, hour);
+            }
+        }
+        return w;
+    }
+
+    private static int bottleAt(WaterLog w, long day, int hour) {
+        w.guessBottle(at(day, hour), day, hour);
+        return w.bottleMl();
+    }
+
+    private static long at(long day, int hour) {
+        return (day * 24 + hour) * HOUR;
+    }
+
     /** Empties the bottle in this many drinks and refills it. */
     private static void empty(WaterLog w, int drinks) {
         for (int i = 0; i < drinks; i++) w.drink(NOON, DAY);
-        w.refill();
+        w.refill(NOON, DAY, 12);
     }
 
     public static void main(String[] args) {
@@ -149,37 +173,89 @@ public class WaterLogTest {
         check("a bottle not seen full teaches nothing", w.bottlesLearned(), 0);
         empty(w, 5);
         check("1 L in 5 drinks", w.drinkMl() + " " + w.bottlesLearned(), "200 1");
-        w.refill();
+        w.refill(NOON, DAY, 12);
         check("a second tap on refilled teaches nothing", w.drinkMl() + " " + w.bottlesLearned(), "200 1");
         for (int i = 0; i < 4; i++) w.drink(NOON, DAY);
         check("the learned size predicts the refill", w.leftMl() + " " + w.needsRefill(), "200 false");
         w.drink(NOON, DAY);
         check("and is right on time", w.needsRefill(), true);
-        w.refill();
+        w.refill(NOON, DAY, 12);
         empty(w, 1);
         check("one early refill changes little", w.drinkMl(), 200);
         for (int i = 0; i < 5; i++) empty(w, 10);
         check("follows a lasting change", w.drinkMl() + " " + w.bottlesLearned(), "100 5");
         w.drink(NOON, DAY);
-        w.setBottle(500);
+        w.setBottle(0, 500);
         check("a new bottle keeps the drink size", w.drinkMl() + " " + w.leftMl(), "100 500");
-        w.refill();
+        w.refill(NOON, DAY, 12);
         check("the change of bottle is not counted", w.drinkMl(), 100);
         w = on();
-        w.refill();
+        w.refill(NOON, DAY, 12);
         empty(w, 7);
         for (int i = 0; i < 7; i++) w.drink(NOON, DAY);
         check("rounding leaves no phantom drink", w.needsRefill(), true);
         w = on();
-        w.setBottle(150);
+        w.setBottle(0, 150);
         check("a drink is at most one bottle", w.drinkMl(), 150);
         check("size is not known until entered", on().bottleKnown() + " " + w.bottleKnown(), "false true");
 
+        // ---- two bottles: 500 ml at the office from Monday to Friday, 1 L at the hostel
+        w = twoBottles();
+        long monday = SATURDAY + 2;
+        check("office on a workday", bottleAt(w, monday, 11), 500);
+        check("hostel in the evening", bottleAt(w, monday, 21), 1000);
+        check("hostel on Sunday at office time", bottleAt(w, monday + 6, 11), 1000);
+        check("nothing known about 3 AM: the last bottle stays", bottleAt(w, monday, 3), 1000);
+        check("kept over a restart", bottleAt(WaterLog.decode(w.encode()), monday, 11), 500);
+        check("round trip with two", WaterLog.decode(w.encode()).encode(), w.encode());
+
+        w = on();
+        w.setBottle(0, 1000);
+        w.setBottle(1, 500);
+        w.refill(NOON, DAY, 12);
+        w.drink(NOON + MIN, DAY);
+        w.pickBottle(1, NOON + 2 * MIN, DAY, 12);
+        w.refill(NOON + 2 * MIN, DAY, 12);
+        w.drink(NOON + 3 * MIN, DAY);
+        check("each bottle has its own level", w.bottleMl() + " " + w.leftMl(), "500 250");
+        w.use(0);
+        check("the other one is untouched", w.bottleMl() + " " + w.leftMl(), "1000 750");
+        w.use(1);
+        for (int i = 0; i < 4; i++) w.drink(NOON + 4 * MIN, DAY);
+        w.refill(NOON + 5 * MIN, DAY, 12);
+        check("500 ml in 5 drinks", w.drinkMl() + " " + w.bottlesLearned(), "100 1");
+        w.use(0);
+        check("a bottle not emptied yet borrows the estimate", w.drinkMl() + " " + w.bottlesLearned(), "100 0");
+
+        w = on();
+        w.setBottle(0, 1000);
+        w.setBottle(1, 500);
+        w.refill(NOON, DAY, 12);
+        w.drink(NOON + HOUR, DAY); // sure: 1 L was just refilled
+        w.drink(NOON + 5 * HOUR, DAY);
+        w.drink(NOON + 6 * HOUR, DAY); // both guessed, and wrong
+        w.pickBottle(1, NOON + 7 * HOUR, DAY, 19);
+        check("drinks of a wrong guess move over", w.leftMl(), 0);
+        w.use(0);
+        check("the certain one stays", w.leftMl(), 750);
+        w.use(1);
+        w.pickBottle(0, NOON + 7 * HOUR, DAY, 19);
+        check("and back again after a slip", w.leftMl(), 250);
+
+        w = on();
+        w.setBottle(0, 1000);
+        check("two bottles need two sizes", w.sizeFits(1, 1000) + " " + w.sizeFits(0, 1000) + " " + w.sizeFits(1, 500), "false true true");
+        w.setBottle(1, 500);
+        w.removeBottle(0);
+        check("removing one leaves the other", w.bottles() + " " + w.bottleMl(), "1 500");
+        w = WaterLog.decode("bottle 750\nknown 1\nsips 2\nfull 1\nper 150\nusing 1\nuse 1 1 1\n");
+        check("a log of the version with one bottle", w.bottles() + " " + w.using() + " " + w.drinkMl() + " " + w.leftMl(), "1 0 150 450");
+
         // ---- saving
         w = answered(15, 3, 1, DAY);
-        w.setBottle(750);
+        w.setBottle(0, 750);
         w.ring = true;
-        w.refill();
+        w.refill(NOON, DAY, 12);
         empty(w, 3);
         w.drink(NOON, DAY);
         check("round trip", WaterLog.decode(w.encode()).encode(), w.encode());

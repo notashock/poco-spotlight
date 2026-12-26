@@ -261,7 +261,7 @@ public final class SearchIndex {
     }
 
     private static List<ActionEntry> buildActionIndexStatic() {
-        List<ActionEntry> list = new ArrayList<>(13);
+        List<ActionEntry> list = new ArrayList<>(17);
         list.add(new ActionEntry("Volume Up", "Increase media volume", ActionEntry.ACT_VOL_UP));
         list.add(new ActionEntry("Volume Down", "Decrease media volume", ActionEntry.ACT_VOL_DOWN));
         list.add(new ActionEntry("Mute Volume", "Mute media audio", ActionEntry.ACT_MUTE));
@@ -277,6 +277,7 @@ public final class SearchIndex {
         list.add(new ActionEntry("Digital Wellbeing", "Screen time, unlocks and app opens", ActionEntry.ACT_WELLBEING));
         list.add(new ActionEntry("Spotlight App Info", "Version, prediction model, index, health and logs", ActionEntry.ACT_APP_INFO));
         list.add(new ActionEntry("Local Search Index", "Instant file search from an on-device index (toggle)", ActionEntry.ACT_LOCAL_INDEX));
+        list.add(new ActionEntry("Log Water", "Log one drink from your bottle", ActionEntry.ACT_LOG_WATER));
         list.add(new ActionEntry("Export Debug Log", "Save a diagnostics file to Downloads", ActionEntry.ACT_EXPORT_LOG));
         return list;
     }

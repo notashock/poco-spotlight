@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/ic_log_water"
+        android:shortcutId="log_water"
+        android:shortcutShortLabel="@string/log_water">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="com.ab.pocospotlight.water.LogWaterActivity"
+            android:targetPackage="com.ab.pocospotlight" />
+    </shortcut>
+</shortcuts>

@@ -9,6 +9,8 @@ import java.util.TreeMap;
 /**
  * What was drunk, what is left in the bottle, and at which hours of each weekday the user is near it. Decides when to ask.
  * The amount per drink is not asked for but learned: a full bottle emptied in 5 drinks means a fifth of it each.
+ * There can be two bottles, such as one at the office and one at home. Each keeps its own level, and which one is in
+ * use is learned from the times at which they are refilled.
  * Learns only from answers to a reminder: a drink logged by hand says nothing about the times it was not logged.
  * Pure Java so it can be tested on the JVM.
  */
@@ -28,6 +30,12 @@ public final class WaterLog {
     private static final int KEEP_RESULTS = 10;
     private static final int KEEP_BOTTLES = 5;
     private static final int FIRST_GUESS_ML = 250; // per drink, until the first bottle was emptied
+    public static final int MAX_BOTTLES = 2;
+    private static final long SURE_MS = 2 * 3_600_000L; // after a refill or a pick, the bottle is known this long
+    private static final long MOVE_MS = 4 * 3_600_000L; // older drinks stay where they were logged
+    private static final int USE_HOURS = 4;     // a refill says something about the hours less than this away
+    private static final int SAME_WEEKDAY = 10; // and this much more about its own weekday, so a Sunday beats five workdays
+    private static final int KEEP_USES = 60;
     public static final int MIN_BOTTLE_ML = 100, MAX_BOTTLE_ML = 5000;
 
     public enum Answer { DRANK, REFILLED, NOT_NEAR }
@@ -35,11 +43,12 @@ public final class WaterLog {
     public boolean enabled;
     public boolean ring, vibrate; // when the block appears
     public int goalMl = 2000;
-    private int bottleMl = 1000;
     private boolean bottleKnown; // the user entered the size
-    private int sips;            // drinks since the last refill
-    private boolean fromFull;    // that refill was seen, so these drinks add up to one whole bottle
-    private final List<Integer> perDrink = new ArrayList<>(); // ml per drink of the latest emptied bottles
+    private final List<Bottle> bottles = new ArrayList<>(Collections.singletonList(new Bottle(1000)));
+    private int using;           // index in bottles
+    private long sureAt;         // when the user last refilled or picked a bottle
+    private int unsure, unsureOf; // the latest drinks in a row that were logged on a guess, and their bottle
+    private final List<long[]> uses = new ArrayList<>(); // when each bottle was refilled or picked: {day, hour, bottle}
     public long lastDrinkAt;
     private long pausedUntil;
     private long pendingDay = Long.MIN_VALUE; // the day of a question that is still waiting for its answer
@@ -48,6 +57,17 @@ public final class WaterLog {
     private final long[] askedDay = new long[7 * 24];
     private final Map<Long, Integer> days = new TreeMap<>(); // epoch day -> ml
     private String results = ""; // the latest answers, oldest first: 1 = was near, 0 = was not
+
+    private static final class Bottle {
+        int ml;
+        int sips;         // drinks since the last refill
+        boolean fromFull; // that refill was seen, so these drinks add up to one whole bottle
+        final List<Integer> perDrink = new ArrayList<>(); // ml per drink of the latest times it was emptied
+
+        Bottle(int ml) {
+            this.ml = ml;
+        }
+    }
 
     // ---------------------------------------------------------------- asking
 
@@ -133,65 +153,157 @@ public final class WaterLog {
             drink(now, day);
             return;
         }
-        if (a == Answer.REFILLED) refill();
+        if (a == Answer.REFILLED) refill(now, day, hour);
         pendingDay = Long.MIN_VALUE;
         pausedUntil = now + PAUSE_MS;
     }
 
     // ---------------------------------------------------------------- drinking
 
+    /** Taken from the bottle in use. */
     public void drink(long now, long day) {
+        Bottle b = bottles.get(using);
         days.merge(day, drinkMl(), Integer::sum);
         days.keySet().removeIf(d -> d <= day - KEEP_DAYS);
-        sips++;
+        b.sips++;
+        unsure = sure(now) ? 0 : unsureOf == using ? unsure + 1 : 1;
+        unsureOf = using;
         lastDrinkAt = now;
         pendingDay = Long.MIN_VALUE;
     }
 
-    /** The bottle was empty and is full again. */
-    public void refill() {
-        if (fromFull && sips > 0) {
-            perDrink.add(Math.max(1, bottleMl / sips));
-            if (perDrink.size() > KEEP_BOTTLES) perDrink.remove(0);
+    /** The bottle in use was empty and is full again. */
+    public void refill(long now, long day, int hour) {
+        Bottle b = bottles.get(using);
+        if (b.fromFull && b.sips > 0) {
+            b.perDrink.add(Math.max(1, b.ml / b.sips));
+            if (b.perDrink.size() > KEEP_BOTTLES) b.perDrink.remove(0);
         }
-        sips = 0;
-        fromFull = true;
+        b.sips = 0;
+        b.fromFull = true;
+        unsure = 0;
+        seen(now, day, hour);
     }
 
-    /** Estimated ml per drink: the middle value of the latest bottles, so one refilled half full changes little. */
+    // ---------------------------------------------------------------- which bottle
+
+    /**
+     * Guesses the bottle in use from the hours and weekdays at which each one was refilled or picked. Right after such
+     * a tap there is nothing to guess, and with nothing known about this time of day the last bottle stays.
+     */
+    public void guessBottle(long now, long day, int hour) {
+        if (bottles.size() < 2 || sure(now)) return;
+        int[] votes = new int[bottles.size()];
+        for (long[] u : uses) {
+            int apart = Math.abs((int) u[1] - hour);
+            int close = USE_HOURS - Math.min(apart, 24 - apart);
+            if (close > 0) votes[(int) u[2]] += close * (Math.floorMod(u[0] - day, 7L) == 0 ? SAME_WEEKDAY : 1);
+        }
+        if (votes[1 - using] > votes[using]) using = 1 - using;
+    }
+
+    /** The user says which bottle it is. Drinks just logged by a wrong guess move over to it. */
+    public void pickBottle(int which, long now, long day, int hour) {
+        if (which != using && unsure > 0 && unsureOf == using && now - lastDrinkAt < MOVE_MS) {
+            Bottle wrong = bottles.get(using);
+            int moved = Math.min(unsure, wrong.sips);
+            wrong.sips -= moved;
+            bottles.get(which).sips += moved;
+            unsureOf = which;
+        }
+        using = which;
+        seen(now, day, hour);
+    }
+
+    private void seen(long now, long day, int hour) {
+        sureAt = now;
+        if (bottles.size() < 2) return;
+        long[] last = uses.isEmpty() ? null : uses.get(uses.size() - 1);
+        if (last != null && last[0] == day && last[1] == hour) uses.remove(uses.size() - 1); // a correction, or a second tap
+        uses.add(new long[]{day, hour, using});
+        if (uses.size() > KEEP_USES) uses.remove(0);
+    }
+
+    private boolean sure(long now) {
+        return now >= sureAt && now - sureAt < SURE_MS;
+    }
+
+    public int bottles() {
+        return bottles.size();
+    }
+
+    /** Index of the bottle in use. */
+    public int using() {
+        return using;
+    }
+
+    /** For an answer to a question that was asked about this bottle. */
+    void use(int which) {
+        using = which;
+    }
+
+    /** Changes a bottle's size, or adds the second bottle. Two bottles of one size could not be told apart. */
+    public void setBottle(int which, int ml) {
+        if (!sizeFits(which, ml)) throw new IllegalArgumentException(ml + " ml");
+        bottleKnown = true;
+        if (which == bottles.size()) {
+            bottles.add(new Bottle(ml));
+            return;
+        }
+        Bottle b = bottles.get(which);
+        if (ml == b.ml) return;
+        b.ml = ml; // what was learned per drink stays, but the drinks so far were from the other size
+        b.sips = 0;
+        b.fromFull = false;
+    }
+
+    public boolean sizeFits(int which, int ml) {
+        return ml >= MIN_BOTTLE_ML && ml <= MAX_BOTTLE_ML && which < MAX_BOTTLES
+                && (bottles.size() <= 1 - which || bottles.get(1 - which).ml != ml);
+    }
+
+    /** Only while there are two. */
+    public void removeBottle(int which) {
+        bottles.remove(which);
+        using = 0;
+        unsure = 0;
+        uses.clear();
+    }
+
+    /**
+     * Estimated ml per drink from the bottle in use: the middle value of its latest refills, so one refilled half full
+     * changes little. Until it was emptied once, the other bottle's estimate serves.
+     */
     public int drinkMl() {
-        if (perDrink.isEmpty()) return Math.min(FIRST_GUESS_ML, bottleMl);
-        List<Integer> sorted = new ArrayList<>(perDrink);
+        Bottle b = bottles.get(using);
+        List<Integer> sorted = new ArrayList<>(b.perDrink);
+        if (sorted.isEmpty() && bottles.size() > 1) sorted.addAll(bottles.get(1 - using).perDrink);
+        if (sorted.isEmpty()) return Math.min(FIRST_GUESS_ML, b.ml);
         Collections.sort(sorted);
         int n = sorted.size();
-        return Math.min(bottleMl, (sorted.get((n - 1) / 2) + sorted.get(n / 2)) / 2);
+        return Math.min(b.ml, (sorted.get((n - 1) / 2) + sorted.get(n / 2)) / 2);
     }
 
-    /** How many emptied bottles the estimate rests on; 0 = still a guess. */
+    /** How many emptied bottles the estimate rests on; 0 = a first guess, or taken from the other bottle. */
     public int bottlesLearned() {
-        return perDrink.size();
+        return bottles.get(using).perDrink.size();
     }
 
+    /** The bottle in use. */
     public int bottleMl() {
-        return bottleMl;
+        return bottleMl(using);
+    }
+
+    public int bottleMl(int which) {
+        return bottles.get(which).ml;
     }
 
     public boolean bottleKnown() {
         return bottleKnown;
     }
 
-    /** What was learned per drink stays. The drinks so far were from the other bottle, so they teach nothing. */
-    public void setBottle(int ml) {
-        if (ml < MIN_BOTTLE_ML || ml > MAX_BOTTLE_ML) throw new IllegalArgumentException(ml + " ml");
-        bottleKnown = true;
-        if (ml == bottleMl) return;
-        bottleMl = ml;
-        sips = 0;
-        fromFull = false;
-    }
-
     public int leftMl() {
-        return Math.max(0, bottleMl - sips * drinkMl());
+        return Math.max(0, bottleMl() - bottles.get(using).sips * drinkMl());
     }
 
     /** Drinks left in the bottle, to the nearest whole one. */
@@ -228,11 +340,18 @@ public final class WaterLog {
         line(sb, "ring", ring ? 1 : 0);
         line(sb, "vibrate", vibrate ? 1 : 0);
         line(sb, "goal", goalMl);
-        line(sb, "bottle", bottleMl);
         line(sb, "known", bottleKnown ? 1 : 0);
-        line(sb, "sips", sips);
-        line(sb, "full", fromFull ? 1 : 0);
-        for (int ml : perDrink) line(sb, "per", ml);
+        for (int i = 0; i < bottles.size(); i++) { // the lines after a bottle are about that bottle
+            Bottle b = bottles.get(i);
+            line(sb, i == 0 ? "bottle" : "second", b.ml);
+            line(sb, "sips", b.sips);
+            line(sb, "full", b.fromFull ? 1 : 0);
+            for (int ml : b.perDrink) line(sb, "per", ml);
+        }
+        line(sb, "using", using);
+        line(sb, "sure", sureAt);
+        sb.append("unsure ").append(unsure).append(' ').append(unsureOf).append('\n');
+        for (long[] u : uses) sb.append("use ").append(u[0]).append(' ').append(u[1]).append(' ').append(u[2]).append('\n');
         line(sb, "last", lastDrinkAt);
         line(sb, "paused", pausedUntil);
         line(sb, "pending", pendingDay);
@@ -255,6 +374,7 @@ public final class WaterLog {
     public static WaterLog decode(String saved) {
         WaterLog w = new WaterLog();
         if (saved == null) return w;
+        Bottle b = w.bottles.get(0);
         for (String l : saved.split("\n")) {
             String[] f = l.split(" ");
             try {
@@ -263,11 +383,25 @@ public final class WaterLog {
                     case "ring": w.ring = f[1].equals("1"); break;
                     case "vibrate": w.vibrate = f[1].equals("1"); break;
                     case "goal": w.goalMl = positive(f[1]); break;
-                    case "bottle": w.bottleMl = positive(f[1]); break;
+                    case "bottle": b.ml = positive(f[1]); break;
+                    case "second":
+                        if (w.bottles.size() == MAX_BOTTLES) break;
+                        b = new Bottle(positive(f[1]));
+                        w.bottles.add(b);
+                        break;
                     case "known": w.bottleKnown = f[1].equals("1"); break;
-                    case "sips": w.sips = Integer.parseInt(f[1]); break;
-                    case "full": w.fromFull = f[1].equals("1"); break;
-                    case "per": w.perDrink.add(positive(f[1])); break;
+                    case "sips": b.sips = Integer.parseInt(f[1]); break;
+                    case "full": b.fromFull = f[1].equals("1"); break;
+                    case "per": b.perDrink.add(positive(f[1])); break;
+                    case "using": w.using = w.index(f[1]); break;
+                    case "sure": w.sureAt = Long.parseLong(f[1]); break;
+                    case "unsure": {
+                        int n = Integer.parseInt(f[1]);
+                        w.unsureOf = w.index(f[2]);
+                        w.unsure = n;
+                        break;
+                    }
+                    case "use": w.uses.add(new long[]{Long.parseLong(f[1]), Integer.parseInt(f[2]), w.index(f[3])}); break;
                     case "last": w.lastDrinkAt = Long.parseLong(f[1]); break;
                     case "paused": w.pausedUntil = Long.parseLong(f[1]); break;
                     case "pending": w.pendingDay = Long.parseLong(f[1]); break;
@@ -289,6 +423,12 @@ public final class WaterLog {
             }
         }
         return w;
+    }
+
+    private int index(String s) {
+        int i = Integer.parseInt(s);
+        bottles.get(i); // refuses a bottle that is not there
+        return i;
     }
 
     private static int positive(String s) {

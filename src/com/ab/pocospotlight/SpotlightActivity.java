@@ -5,6 +5,7 @@ import com.ab.pocospotlight.index.*;
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
 import com.ab.pocospotlight.ui.*;
+import com.ab.pocospotlight.water.WaterGate;
 
 import static com.ab.pocospotlight.search.SearchMatcher.*;
 
@@ -1366,6 +1367,10 @@ public class SpotlightActivity extends Activity {
                     startActivity(new Intent(this, WellbeingActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                                     | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             .putExtra(WellbeingActivity.EXTRA_TAB, actionId == ActionEntry.ACT_APP_INFO ? 1 : 0));
+                    finish();
+                    return;
+                case ActionEntry.ACT_LOG_WATER:
+                    Toast.makeText(getApplicationContext(), WaterGate.logDrink(this), Toast.LENGTH_SHORT).show();
                     finish();
                     return;
                 case ActionEntry.ACT_LOCAL_INDEX:

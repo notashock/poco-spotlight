@@ -40,6 +40,8 @@ import android.widget.TextView;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * The water reminder: a full-screen block that only an answer removes. It is checked when the phone is unlocked,
@@ -57,7 +59,9 @@ public final class WaterGate {
     private static Context service; // the accessibility service while it runs
 
     public static WaterLog load(Context ctx) {
-        return WaterLog.decode(prefs(ctx).getString(KEY, null));
+        WaterLog w = WaterLog.decode(prefs(ctx).getString(KEY, null));
+        w.guessBottle(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
+        return w;
     }
 
     static SharedPreferences prefs(Context ctx) {
@@ -70,6 +74,22 @@ public final class WaterGate {
 
     public static boolean canSeeCalls(Context ctx) {
         return ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Logs one drink without opening anything. Returns the message for the user. */
+    public static String logDrink(Context ctx) {
+        WaterLog w = load(ctx);
+        long day = LocalDate.now().toEpochDay();
+        int ml = w.drinkMl();
+        w.drink(System.currentTimeMillis(), day);
+        save(ctx, w);
+        return "Logged " + WaterLog.amount(ml) + ". " + WaterLog.amount(w.ml(day)) + " of " + WaterLog.amount(w.goalMl) + " today."
+                + (w.needsRefill() ? " Time to refill." : "");
+    }
+
+    /** "the bottle", or "the 500 ml bottle" if there are two. */
+    static String bottleName(WaterLog w, int which) {
+        return w.bottles() < 2 ? "the bottle" : "the " + WaterLog.amount(w.bottleMl(which)) + " bottle";
     }
 
     /** Whether the block can appear at all. */
@@ -141,10 +161,14 @@ public final class WaterGate {
         ctx.registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
 
-    private void answer(WaterLog.Answer a) {
+    private void answer(WaterLog.Answer a, int bottle, boolean picked) {
         if (active != this) return;
         WaterLog w = load(ctx);
-        w.answer(a, System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
+        long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
+        int hour = LocalTime.now().getHour();
+        if (picked) w.pickBottle(bottle, now, day, hour);
+        else w.use(bottle);
+        w.answer(a, now, day, hour);
         save(ctx, w);
         close();
     }
@@ -224,15 +248,11 @@ public final class WaterGate {
     // ---------------------------------------------------------------- the block's screen
 
     interface OnAnswer {
-        void answer(WaterLog.Answer a);
+        /** @param picked the user said that it is this bottle; otherwise it was the guess on the screen */
+        void answer(WaterLog.Answer a, int bottle, boolean picked);
     }
 
     static View blockView(Context ctx, WaterLog w, OnAnswer onAnswer, View.OnClickListener emergency) {
-        int bg = ctx.getColor(R.color.sp_bg), text = ctx.getColor(R.color.sp_text);
-        int text2 = ctx.getColor(R.color.sp_text_secondary), water = ctx.getColor(R.color.wb_c2);
-        int track = ctx.getColor(R.color.wb_track), onAccent = ctx.getColor(R.color.wb_on_accent);
-        boolean empty = w.needsRefill();
-
         ScrollView root = new ScrollView(ctx) { // scrolls with a large font or in landscape
             @Override
             public boolean dispatchKeyEvent(KeyEvent e) {
@@ -240,12 +260,24 @@ public final class WaterGate {
             }
         };
         root.setFillViewport(true);
-        root.setBackgroundColor(bg);
+        root.setBackgroundColor(ctx.getColor(R.color.sp_bg));
         LinearLayout col = new LinearLayout(ctx);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
         col.setPadding(dp(ctx, 28), dp(ctx, 56), dp(ctx, 28), dp(ctx, 48));
         root.addView(col, new ViewGroup.LayoutParams(-1, -2));
+        fill(col, w, false, onAnswer, emergency);
+        return root;
+    }
+
+    /** @param picked the user chose the bottle in use on this screen */
+    private static void fill(LinearLayout col, WaterLog w, boolean picked, OnAnswer onAnswer, View.OnClickListener emergency) {
+        Context ctx = col.getContext();
+        int text = ctx.getColor(R.color.sp_text), text2 = ctx.getColor(R.color.sp_text_secondary), water = ctx.getColor(R.color.wb_c2);
+        int track = ctx.getColor(R.color.wb_track), onAccent = ctx.getColor(R.color.wb_on_accent);
+        boolean empty = w.needsRefill(), two = w.bottles() > 1;
+        int using = w.using();
+        col.removeAllViews();
 
         ImageView icon = new ImageView(ctx);
         icon.setImageResource(R.drawable.ic_water);
@@ -255,21 +287,37 @@ public final class WaterGate {
         TextView title = label(ctx, empty ? "Refill your bottle" : "Time to drink", 30, text, true);
         title.setPadding(0, dp(ctx, 20), 0, dp(ctx, 8));
         col.addView(title);
-        String today = WaterLog.amount(w.ml(LocalDate.now().toEpochDay())) + " of " + WaterLog.amount(w.goalMl) + " today.";
-        col.addView(label(ctx, today + (empty ? "\nThe bottle should be empty by now."
-                : "\nAbout " + WaterLog.amount(w.leftMl()) + " left in the bottle."), 16, text2, false));
+        String today = WaterLog.amount(w.ml(LocalDate.now().toEpochDay())) + " of " + WaterLog.amount(w.goalMl) + " today.", name = bottleName(w, using);
+        col.addView(label(ctx, today + (empty ? "\n" + Character.toUpperCase(name.charAt(0)) + name.substring(1) + " should be empty by now."
+                : "\nAbout " + WaterLog.amount(w.leftMl()) + " left in " + name + "."), 16, text2, false));
+        if (two) {
+            TextView other = label(ctx, "I'm using " + bottleName(w, 1 - using), 15, water, true);
+            other.setPadding(dp(ctx, 20), dp(ctx, 14), dp(ctx, 20), dp(ctx, 14));
+            other.setOnClickListener(v -> {
+                w.use(1 - using);
+                fill(col, w, true, onAnswer, emergency);
+            });
+            col.addView(other, new LinearLayout.LayoutParams(-2, -2));
+        }
 
+        List<TextView> order = new ArrayList<>();
         TextView drank = action(ctx, "I drank", empty ? track : water, empty ? text : onAccent);
-        drank.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.DRANK));
-        TextView refilled = action(ctx, "I refilled it", empty ? water : track, empty ? onAccent : text);
-        refilled.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.REFILLED));
+        drank.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.DRANK, using, picked));
+        order.add(drank);
+        for (int i = 0; i < w.bottles(); i++) {
+            int which = i;
+            boolean first = empty && which == using;
+            TextView refilled = action(ctx, two ? "I refilled " + bottleName(w, which) : "I refilled it", first ? water : track, first ? onAccent : text);
+            refilled.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.REFILLED, which, true));
+            order.add(first ? 0 : order.size(), refilled);
+        }
         TextView away = action(ctx, "I'm not near it", track, text);
-        away.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.NOT_NEAR));
-        TextView[] order = empty ? new TextView[]{refilled, drank, away} : new TextView[]{drank, refilled, away};
-        for (int i = 0; i < order.length; i++) {
+        away.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.NOT_NEAR, using, picked));
+        order.add(away);
+        for (int i = 0; i < order.size(); i++) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(ctx, i == 0 ? 40 : 12);
-            col.addView(order[i], lp);
+            lp.topMargin = dp(ctx, i > 0 ? 12 : two ? 20 : 40);
+            col.addView(order.get(i), lp);
         }
 
         TextView call = label(ctx, "Emergency call", 15, text2, true);
@@ -278,7 +326,6 @@ public final class WaterGate {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.topMargin = dp(ctx, 28);
         col.addView(call, lp);
-        return root;
     }
 
     private static TextView action(Context ctx, String s, int fill, int color) {
