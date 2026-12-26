@@ -152,7 +152,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
     private static List<String> rankedForNow(Context ctx, int n) {
         List<String> out = new ArrayList<>(SwitchSuggestions.widgetApps(ctx));
         Map<String, Integer> usage = UsageHistory.load(ctx);
-        Set<String> exclude = new HashSet<>(SwitchPredictor.WIDGET_HIDDEN);
+        Set<String> exclude = new HashSet<>(SwitchPredictor.HIDDEN);
         exclude.add(ctx.getPackageName());
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
         exclude.addAll(out);

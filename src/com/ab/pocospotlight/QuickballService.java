@@ -1,5 +1,6 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.usage.SwitchPredictor;
 import com.ab.pocospotlight.usage.SwitchSuggestions;
 import com.ab.pocospotlight.search.*;
 import com.ab.pocospotlight.health.*;
@@ -828,7 +829,8 @@ public class QuickballService extends Service {
         if (predicted != null) return predicted;
         List<String[]> out = new ArrayList<>();
         for (RecentItems.Entry r : RecentItems.decode(prefs.getString(RecentItems.PREF_KEY, ""))) {
-            if (r.intentUri.isEmpty() || !r.isApp() || r.appPackage.equals(currentFg)) continue;
+            if (r.intentUri.isEmpty() || !r.isApp() || r.appPackage.equals(currentFg)
+                    || SwitchPredictor.HIDDEN.contains(r.appPackage)) continue;
             out.add(new String[]{r.title, r.badge, r.appPackage, r.intentUri});
             if (out.size() >= 5) break;
         }

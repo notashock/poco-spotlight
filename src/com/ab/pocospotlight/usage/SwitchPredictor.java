@@ -29,8 +29,8 @@ public final class SwitchPredictor {
     public static final double[] QUICKBALL = {1, 1, 0, 0};
     public static final double[] EMPTY_SEARCH = {1.25, 1.2, 1.5, 1.5};
     public static final double[] WIDGET = {1.25, 1, 2, 1};
-    /** Never shown in the widget: the phone's built-in Security app. Training, Quickball and search still see it. */
-    public static final Set<String> WIDGET_HIDDEN = Collections.singleton("com.miui.securitycenter");
+    /** Never shown in the widget or Quickball: the phone's built-in Security app. Training and search still see it. */
+    public static final Set<String> HIDDEN = Collections.singleton("com.miui.securitycenter");
 
     /** The shared weights that training updates, tuned with SwitchReplay on real app switches. */
     public static double[] baseWeights() {
@@ -99,12 +99,18 @@ public final class SwitchPredictor {
             return true;
         }
 
-        /** Quickball's bubbles: the most recent app is always first, then the best others in recency order. */
+        /** Quickball's bubbles: the most recent app is always first, then the best others in recency order. HIDDEN apps are left out. */
         List<Integer> bubbles(double[] w, int n) {
-            if (recentCount == 0) return top(w, n, -1);
-            List<Integer> out = top(w, n - 1, 0);
+            int first = 0;
+            while (first < recentCount && HIDDEN.contains(apps.get(first))) first++;
+            boolean hasRecent = first < recentCount;
+            List<Integer> out = top(w, x.length, hasRecent ? first : -1);
+            out.removeIf(i -> HIDDEN.contains(apps.get(i)));
+            int room = hasRecent ? n - 1 : n;
+            if (out.size() > room) out.subList(room, out.size()).clear();
+            if (!hasRecent) return out;
             Collections.sort(out);
-            out.add(0, 0);
+            out.add(0, first);
             return out;
         }
     }

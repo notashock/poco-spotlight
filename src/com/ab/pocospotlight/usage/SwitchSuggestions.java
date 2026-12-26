@@ -310,7 +310,7 @@ public final class SwitchSuggestions {
                 return new Snapshot(foreground, lastApp, out, c.bonuses(SwitchPredictor.weightsFor(
                         SwitchPredictor.baseWeights(), SwitchPredictor.EMPTY_SEARCH), MAX_SEARCH_BONUS),
                         c.bonuses(SwitchPredictor.weightsFor(
-                                SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET), 100, SwitchPredictor.WIDGET_HIDDEN));
+                                SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET), 100, SwitchPredictor.HIDDEN));
             }
         }
     }

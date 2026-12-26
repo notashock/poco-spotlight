@@ -96,14 +96,18 @@ public class SwitchPredictorTest {
         check("search bonus: best first, in proportion", three.bonuses(new double[]{2, 3, 1, 1}, 40).toString(),
                 "{best=40, low=20, none=0}");
 
-        // The Security app is left out of the widget only, and the next best app takes its place.
+        // The Security app is left out of the widget and Quickball, and the next best app takes its place.
         String security = "com.miui.securitycenter";
         List<String> withSecurity = Arrays.asList(security, "chat", "mail");
         SwitchPredictor.Candidates sec = SwitchPredictor.candidates(withSecurity, NONE, null, NONE, 20000, 9, Collections.emptySet());
         double[] widget = SwitchPredictor.weightsFor(SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET);
-        check("no Security app in the widget", sec.bonuses(widget, 100, SwitchPredictor.WIDGET_HIDDEN).toString(), "{chat=100, mail=67}");
+        check("no Security app in the widget", sec.bonuses(widget, 100, SwitchPredictor.HIDDEN).toString(), "{chat=100, mail=67}");
         check("search still gets it", sec.bonuses(widget, 40).containsKey(security), true);
-        check("Quickball still gets it", sec.apps.get(sec.bubbles(W, 5).get(0)), security);
+        check("no Security app in Quickball, most recent other app first", sec.bubbles(W, 5), Arrays.asList(1, 2));
+        c = SwitchPredictor.candidates(Arrays.asList("a", "b", security, "c", "d", "e", "f"), NONE, null, NONE, 20000, 9, Collections.emptySet());
+        check("Quickball still has five", c.bubbles(W, 5), Arrays.asList(0, 1, 3, 4, 5));
+        c = SwitchPredictor.candidates(Collections.singletonList(security), NONE, null, usage, 20000, 9, Collections.emptySet());
+        check("only Security is recent: the others fill in", c.bubbles(W, 5), Arrays.asList(1, 2));
 
         // Widget places, two per row here.
         java.util.function.Function<String, List<String>> l = v -> v.isEmpty() ? new java.util.ArrayList<>() : java.util.Arrays.asList(v.split(" "));
