@@ -4,6 +4,8 @@ import com.ab.pocospotlight.index.*;
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
 import com.ab.pocospotlight.update.AppUpdater;
+import com.ab.pocospotlight.water.WaterGate;
+import com.ab.pocospotlight.water.WaterLog;
 
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
@@ -92,12 +94,13 @@ public class WellbeingActivity extends Activity {
     private int[] palette;
 
     public static final String EXTRA_TAB = "tab";
+    private static final int TAB_USAGE = 0, TAB_INFO = 1, TAB_WATER = 2; // values of EXTRA_TAB; Water sits in the middle
     private int tab;
     private int infoSeq;
     private final Set<String> openSections = new HashSet<>(); // App info cards the user expanded
     private ScrollView scroll;
-    private TextView titleView, tabUsage, tabInfo;
-    private LinearLayout usagePane, infoPane;
+    private TextView titleView, tabUsage, tabWater, tabInfo;
+    private LinearLayout usagePane, waterPane, infoPane;
     private TextView subtitle;
     private LinearLayout chipRow;
     private final TextView[][] chips = new TextView[DAYS][2];
@@ -133,7 +136,7 @@ public class WellbeingActivity extends Activity {
         }
         setContentView(buildUi());
         enterAnimation();
-        if (getIntent().getIntExtra(EXTRA_TAB, 0) == 1) selectTab(1);
+        selectTab(getIntent().getIntExtra(EXTRA_TAB, TAB_USAGE));
     }
 
     @Override
@@ -146,7 +149,8 @@ public class WellbeingActivity extends Activity {
     protected void onResume() {
         super.onResume();
         load();
-        if (tab == 1) loadInfo();
+        if (tab == TAB_INFO) loadInfo();
+        if (tab == TAB_WATER) bindWater();
     }
 
     private boolean isNight() {
@@ -277,7 +281,7 @@ public class WellbeingActivity extends Activity {
 
     private void bindNow(boolean morph) {
         WellbeingStats.Day day = days[selected];
-        if (tab == 0) subtitle.setText(dayTitle(selected));
+        if (tab == TAB_USAGE) subtitle.setText(dayTitle(selected));
         updateChips();
 
         // Ring: top apps by time, the rest as "Other".
@@ -459,6 +463,10 @@ public class WellbeingActivity extends Activity {
         usagePane = new LinearLayout(this);
         usagePane.setOrientation(LinearLayout.VERTICAL);
         col.addView(usagePane, new LinearLayout.LayoutParams(-1, -2));
+        waterPane = new LinearLayout(this);
+        waterPane.setOrientation(LinearLayout.VERTICAL);
+        waterPane.setVisibility(View.GONE);
+        col.addView(waterPane, new LinearLayout.LayoutParams(-1, -2));
         infoPane = new LinearLayout(this);
         infoPane.setOrientation(LinearLayout.VERTICAL);
         infoPane.setVisibility(View.GONE);
@@ -702,15 +710,18 @@ public class WellbeingActivity extends Activity {
         bg.setCornerRadius(dp(22));
         seg.setBackground(bg);
         tabUsage = text(14, cText, true);
+        tabWater = text(14, cText2, true);
         tabInfo = text(14, cText2, true);
         tabUsage.setText("Usage");
+        tabWater.setText("Water");
         tabInfo.setText("App info");
-        TextView[] all = {tabUsage, tabInfo};
+        TextView[] all = {tabUsage, tabWater, tabInfo};
+        int[] ids = {TAB_USAGE, TAB_WATER, TAB_INFO};
         for (int i = 0; i < all.length; i++) {
-            final int idx = i;
+            final int id = ids[i];
             all[i].setGravity(Gravity.CENTER);
             all[i].setPadding(0, dp(9), 0, dp(9));
-            all[i].setOnClickListener(v -> selectTab(idx));
+            all[i].setOnClickListener(v -> selectTab(id));
             seg.addView(all[i], new LinearLayout.LayoutParams(0, -2, 1f));
         }
         styleTabs();
@@ -718,34 +729,225 @@ public class WellbeingActivity extends Activity {
     }
 
     private void styleTabs() {
-        TextView on = tab == 0 ? tabUsage : tabInfo;
-        TextView off = tab == 0 ? tabInfo : tabUsage;
+        TextView on = tab == TAB_USAGE ? tabUsage : tab == TAB_WATER ? tabWater : tabInfo;
+        for (TextView off : new TextView[]{tabUsage, tabWater, tabInfo}) {
+            off.setBackground(null);
+            off.setTextColor(cText2);
+        }
         GradientDrawable pill = new GradientDrawable();
         pill.setColor(cCard);
         pill.setCornerRadius(dp(18));
         on.setBackground(pill);
         on.setTextColor(cText);
-        off.setBackground(null);
-        off.setTextColor(cText2);
     }
 
     private void selectTab(int t) {
         if (t == tab) return;
+        boolean toRight = t != TAB_USAGE && (t == TAB_INFO || tab == TAB_USAGE);
+        View out = pane(tab), in = pane(t);
         tab = t;
         styleTabs();
-        titleView.setText(t == 0 ? "Digital Wellbeing" : "App info");
-        subtitle.setText(t == 0 ? dayTitle(selected) : "Version, prediction model, health and logs");
-        View in = t == 0 ? usagePane : infoPane;
-        View out = t == 0 ? infoPane : usagePane;
+        titleView.setText(t == TAB_USAGE ? "Digital Wellbeing" : t == TAB_WATER ? "Water" : "App info");
+        subtitle.setText(t == TAB_INFO ? "Version, prediction model, health and logs"
+                : dayTitle(t == TAB_USAGE ? selected : DAYS - 1));
         out.animate().cancel();
         in.animate().cancel();
         out.setVisibility(View.GONE);
         in.setVisibility(View.VISIBLE);
         in.setAlpha(0f);
-        in.setTranslationX(dp(t == 0 ? -28 : 28));
+        in.setTranslationX(dp(toRight ? 28 : -28));
         in.animate().alpha(1f).translationX(0f).setDuration(340).setInterpolator(EMPHASIZED).start();
         scroll.smoothScrollTo(0, 0);
-        if (t == 1) loadInfo();
+        if (t == TAB_INFO) loadInfo();
+        if (t == TAB_WATER) bindWater();
+    }
+
+    private View pane(int t) {
+        return t == TAB_USAGE ? usagePane : t == TAB_WATER ? waterPane : infoPane;
+    }
+
+    // ---------------------------------------------------------------- Water tab
+
+    private static final int[] GOALS = {1500, 2000, 2500, 3000, 3500, 4000};
+
+    /** Changes the saved log and shows the result. */
+    private void editWater(java.util.function.Consumer<WaterLog> change) {
+        WaterLog w = WaterGate.load(this);
+        change.accept(w);
+        WaterGate.save(this, w);
+        bindWater();
+    }
+
+    private void bindWater() {
+        WaterLog w = WaterGate.load(this);
+        int water = palette[1];
+        long today = LocalDate.now().toEpochDay();
+        waterPane.removeAllViews();
+
+        LinearLayout hero = card();
+        RingView progress = new RingView(this);
+        int ml = w.ml(today);
+        progress.setCenter(WaterLog.amount(ml), "of " + WaterLog.amount(w.goalMl), "");
+        progress.setData(new float[]{Math.min(1f, ml / (float) w.goalMl)}, new int[]{water}, false);
+        progress.setContentDescription(WaterLog.amount(ml) + " of " + WaterLog.amount(w.goalMl) + " today");
+        hero.addView(progress, new LinearLayout.LayoutParams(-1, dp(216)));
+        LinearLayout actions = new LinearLayout(this);
+        TextView drank = button("I drank", v -> editWater(l -> l.drink(System.currentTimeMillis(), LocalDate.now().toEpochDay())));
+        drank.setTextColor(cOnAccent);
+        drank.setBackground(ripple(water, 22, false));
+        TextView refilled = button("I refilled it", v -> editWater(WaterLog::refill));
+        refilled.setTextColor(cText);
+        refilled.setBackground(ripple(cTrack, 22, false));
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1f), right = new LinearLayout.LayoutParams(0, -2, 1f);
+        left.topMargin = right.topMargin = dp(14);
+        left.rightMargin = dp(10);
+        actions.addView(drank, left);
+        actions.addView(refilled, right);
+        hero.addView(actions);
+        hero.addView(button("Daily goal: " + WaterLog.amount(w.goalMl), v -> pickGoal(w.goalMl)));
+        waterPane.addView(hero, cardLp());
+
+        LinearLayout bottle = card();
+        bottle.addView(cardTitle(w.needsRefill() ? "Time to refill the bottle" : "About " + WaterLog.amount(w.leftMl()) + " left in the bottle"));
+        LineBar level = new LineBar(this);
+        level.setColor(water);
+        level.setFraction(Math.min(1f, w.leftMl() / (float) w.bottleMl()));
+        LinearLayout.LayoutParams levelLp = new LinearLayout.LayoutParams(-1, dp(8));
+        levelLp.topMargin = dp(14);
+        bottle.addView(level, levelLp);
+        int more = w.drinksLeft(), learnedFrom = w.bottlesLearned();
+        bottle.addView(small((more == 0 ? "" : more == 1 ? "Refill after 1 more drink. " : "Refill after " + more + " more drinks. ")
+                + "You drink about " + WaterLog.amount(w.drinkMl()) + " at a time"
+                + (learnedFrom == 0 ? ". That is a first guess, until you have emptied one bottle from full."
+                : ", learnt from your last " + (learnedFrom == 1 ? "bottle." : learnedFrom + " bottles."))));
+        bottle.addView(button("Bottle size: " + WaterLog.amount(w.bottleMl()), v -> askBottle(WaterLog::setBottle)));
+        waterPane.addView(bottle, cardLp());
+
+        waterPane.addView(reminderCard(w), cardLp());
+
+        LinearLayout week = card();
+        week.addView(cardTitle("This week"));
+        week.addView(small("The dashed line is your goal. Tap a day for its amount."));
+        BarsView bars = new BarsView(this);
+        bars.barColor = water;
+        bars.labels = new String[DAYS];
+        float[] amounts = new float[DAYS];
+        for (int i = 0; i < DAYS; i++) {
+            LocalDate d = LocalDate.now().minusDays(DAYS - 1 - i);
+            bars.labels[i] = d.format(DateTimeFormatter.ofPattern("EEE", Locale.getDefault()));
+            amounts[i] = w.ml(d.toEpochDay());
+        }
+        bars.tip = i -> WaterLog.amount((int) amounts[i]);
+        bars.setSelected(DAYS - 1);
+        bars.setAverage(w.goalMl, "");
+        bars.setValues(amounts, false);
+        bars.setContentDescription("Water per day for the last 7 days");
+        week.addView(bars, new LinearLayout.LayoutParams(-1, dp(170)));
+        waterPane.addView(week, cardLp());
+
+        LinearLayout learned = card();
+        learned.addView(cardTitle("When you are near your bottle"));
+        int answers = w.answers();
+        learned.addView(small(answers == 0 ? "Every hour starts at 50% and learns from your answers to the reminder."
+                : "Chance for each hour, learnt from " + answers + (answers == 1 ? " answer. " : " answers. ")
+                + "Reminders favour hours at the dashed line, " + WaterLog.REMIND_PERCENT + "%, or above."));
+        BarsView hours = new BarsView(this);
+        int n = WaterLog.END_HOUR - WaterLog.FIRST_HOUR;
+        hours.barColor = water;
+        hours.full = 100;
+        hours.labels = new String[n];
+        float[] chance = new float[n];
+        for (int i = 0; i < n; i++) {
+            chance[i] = w.nearPercent(WaterLog.FIRST_HOUR + i);
+            if (i % 4 == 0) hours.labels[i] = hourLabel(WaterLog.FIRST_HOUR + i, false);
+        }
+        hours.tip = i -> hourLabel(WaterLog.FIRST_HOUR + i, true) + "  " + Math.round(chance[i]) + "%";
+        hours.setAverage(WaterLog.REMIND_PERCENT, "");
+        hours.setValues(chance, false);
+        hours.setContentDescription("Chance of being near the bottle for each hour");
+        learned.addView(hours, new LinearLayout.LayoutParams(-1, dp(150)));
+        int[] recent = w.recent();
+        if (recent[1] > 0) learned.addView(table(new String[]{"Latest reminders", "Result"}, new float[]{0.6f, 0.4f},
+                java.util.Collections.singletonList(new String[]{"Near the bottle", recent[0] + " of last " + recent[1]}), ""));
+        waterPane.addView(learned, cardLp());
+
+    }
+
+    private View reminderCard(WaterLog w) {
+        LinearLayout c = card();
+        boolean service = SpotlightAccessibilityService.isEnabled(), calls = WaterGate.canSeeCalls(this);
+        boolean works = w.enabled && service && calls;
+        c.addView(cardTitle(works ? "Strict reminder is on" : w.enabled ? "Strict reminder can't run" : "Strict reminder is off"));
+        c.addView(small("When a drink is due, the phone is blocked after you unlock it until you answer. Calls, ringing alarms "
+                + "and the emergency dialer still work. It asks from " + hourLabel(WaterLog.FIRST_HOUR, true) + " to "
+                + hourLabel(WaterLog.END_HOUR, true) + "."));
+        if (!service) {
+            c.addView(button("Turn on Spotlight accessibility", v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
+        } else if (!calls) {
+            c.addView(button("Allow phone access, so calls come through", v -> {
+                if (askedPhone && !shouldShowRequestPermissionRationale(android.Manifest.permission.READ_PHONE_STATE)) {
+                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + getPackageName())));
+                    return;
+                }
+                askedPhone = true;
+                requestPermissions(new String[]{android.Manifest.permission.READ_PHONE_STATE}, 2); // onResume follows the answer
+            }));
+        } else if (!w.enabled) {
+            c.addView(button("Turn on", v -> {
+                if (w.bottleKnown()) editWater(l -> l.enabled = true);
+                else askBottle((l, ml) -> {
+                    l.setBottle(ml);
+                    l.enabled = true;
+                });
+            }));
+        }
+        if (w.enabled) c.addView(button("Turn off", v -> editWater(l -> l.enabled = false)));
+        return c;
+    }
+
+    private boolean askedPhone; // a second refusal makes Android stop showing the question
+
+    private void pickGoal(int now) {
+        String[] names = new String[GOALS.length];
+        int at = -1;
+        for (int i = 0; i < GOALS.length; i++) {
+            names[i] = WaterLog.amount(GOALS[i]);
+            if (GOALS[i] == now) at = i;
+        }
+        new android.app.AlertDialog.Builder(this).setTitle("Daily goal")
+                .setSingleChoiceItems(names, at, (d, i) -> {
+                    editWater(l -> l.goalMl = GOALS[i]);
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void askBottle(java.util.function.ObjIntConsumer<WaterLog> set) {
+        android.widget.EditText in = new android.widget.EditText(this);
+        in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        in.setHint("For example 1000");
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(22), dp(4), dp(22), 0);
+        box.addView(in);
+        new android.app.AlertDialog.Builder(this).setTitle("How much does your bottle hold, in ml?")
+                .setMessage("It is printed on most bottles. 1 litre is 1000 ml.")
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (d, which) -> {
+                    int ml;
+                    try {
+                        ml = Integer.parseInt(in.getText().toString().trim());
+                    } catch (NumberFormatException e) {
+                        ml = 0;
+                    }
+                    if (ml < WaterLog.MIN_BOTTLE_ML || ml > WaterLog.MAX_BOTTLE_ML) {
+                        Toast.makeText(this, "Enter " + WaterLog.MIN_BOTTLE_ML + " to " + WaterLog.MAX_BOTTLE_ML + " ml",
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    int size = ml;
+                    editWater(l -> set.accept(l, size));
+                }).show();
     }
 
     /** Everything the App info tab shows, read off the main thread. */
@@ -784,7 +986,7 @@ public class WellbeingActivity extends Activity {
                 if (seq != infoSeq || isFinishing()) return;
                 bindInfo(in, infoPane.getChildCount() == 0);
                 if (in.curveDue) SwitchSuggestions.refreshCurve(app, () -> main.post(() -> {
-                    if (!isFinishing() && !isDestroyed() && tab == 1) loadInfo();
+                    if (!isFinishing() && !isDestroyed() && tab == TAB_INFO) loadInfo();
                 }));
             });
         });

@@ -6,6 +6,7 @@ import com.ab.pocospotlight.health.*;
 import com.ab.pocospotlight.search.AppEntry;
 import com.ab.pocospotlight.ui.IconCache;
 import com.ab.pocospotlight.ui.IconRules;
+import com.ab.pocospotlight.water.WaterGate;
 
 import android.app.Application;
 import android.content.BroadcastReceiver;
@@ -81,9 +82,11 @@ public class SpotlightApp extends Application {
         }, pkgFilter);
 
         // Unlocking ends a break and may show the home screen, so both widgets are brought up to date right then.
+        // It is also the only moment the water reminder is checked: the phone is awake and in the user's hand.
         registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                WaterGate.check();
                 SearchIndex.IO.execute(() -> WidgetTimer.refreshWidgets(app));
             }
         }, new IntentFilter(Intent.ACTION_USER_PRESENT));
