@@ -54,7 +54,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         refresh(ctx);
     }
 
-    /** Background thread. Draws the rows again when this app is in them; pkg null = every icon may have changed. */
+    /** Background thread. Draws the rows again when this app is in them; pkg null = redraw whatever it shows. */
     static synchronized void iconsChanged(Context ctx, String pkg) {
         if (pkg != null && !sShown.contains(pkg)) return;
         sLastPushed = null; // same apps, new pictures
@@ -117,6 +117,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     private static RemoteViews build(Context ctx, List<Bitmap> icons, List<PendingIntent> taps, boolean twoRows) {
         RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_time_apps);
+        WidgetBackground.espresso(ctx, views, R.id.tod_root);
         int shown = twoRows ? SLOTS.length : PER_ROW;
         for (int i = 0; i < SLOTS.length; i++) {
             if (i >= shown || i >= icons.size()) {

@@ -113,6 +113,12 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                 .putInt("shape_" + id, (shape(ctx, id) + 1) % DIALS.length).apply();
     }
 
+    /** Rebuilds every clock widget even when its text is the same. */
+    static void redraw(Context ctx) {
+        sLastKey = null;
+        refresh(ctx);
+    }
+
     /** Rebuilds every clock widget; skipped when nothing visible changed. */
     public static void refresh(Context ctx) {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
@@ -164,6 +170,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             default: layout = R.layout.widget_clock;
         }
         RemoteViews views = new RemoteViews(ctx.getPackageName(), layout);
+        WidgetBackground.espresso(ctx, views, R.id.widget_root);
         views.setTextViewText(R.id.clock_greeting, greeting);
         views.setOnClickPendingIntent(R.id.widget_root, searchIntent(ctx, false, 0));
         views.setOnClickPendingIntent(R.id.widget_btn_mic, searchIntent(ctx, true, 1));

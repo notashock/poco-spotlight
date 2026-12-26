@@ -128,6 +128,7 @@ public class AwayCompareWidgetProvider extends AppWidgetProvider {
         boolean tiny = dp[0] > 0 && Math.min(dp[0], dp[1] >= WidgetSize.TALL_MIN_DP ? dp[1] : dp[0]) < TINY_BELOW_DP;
         RemoteViews v = new RemoteViews(ctx.getPackageName(), size == WidgetSize.WIDE_TALL ? R.layout.widget_away_compare
                 : size == WidgetSize.SQUARE ? R.layout.widget_away_compare_square : R.layout.widget_away_compare_row);
+        WidgetBackground.away(ctx, v, R.id.cmp_root);
         Intent week = new Intent(ctx, AwayTimeActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         v.setOnClickPendingIntent(R.id.cmp_root, PendingIntent.getActivity(ctx, 41, week,

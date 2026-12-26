@@ -3,7 +3,7 @@
     android:id="@+id/spotlight_widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_search_pill"
+    android:background="@drawable/bg_widget_solid"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="18dp"
@@ -13,7 +13,8 @@
         android:layout_width="18dp"
         android:layout_height="18dp"
         android:contentDescription="@null"
-        android:src="@drawable/ic_search" />
+        android:src="@drawable/ic_search"
+        android:tint="#E8DDD3" />
 
     <TextView
         android:layout_width="0dp"
@@ -32,6 +33,6 @@
         android:fontFamily="sans-serif"
         android:includeFontPadding="false"
         android:text="Apps · Contacts · Web"
-        android:textColor="#88CBBBA8"
+        android:textColor="#CBBBA8"
         android:textSize="11sp" />
 </LinearLayout>

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Away time widget, dark mode; the other mode lives in values/away_colors.xml -->
 <resources>
-    <color name="away_card">#CC141C1B</color>
+    <color name="away_card">#141C1B</color>
+    <color name="away_card_clear">#CC141C1B</color>
     <color name="away_track">#FF2D2F2F</color>
     <color name="away_ring">#3B4443</color>
     <color name="away_picked">#1FFFFFFF</color>
