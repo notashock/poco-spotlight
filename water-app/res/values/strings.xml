@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Water Reminder</string>
+    <string name="accessibility_desc">Shows a full-screen reminder when it is time to drink and keeps it there until you answer. It only learns which app is in front, to let the emergency dialer through. It cannot read your screen, and nothing leaves your phone.</string>
+</resources>

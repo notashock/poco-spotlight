@@ -3,6 +3,7 @@ package com.ab.pocospotlight;
 import com.ab.pocospotlight.search.*;
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.water.WaterGate;
 
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
@@ -218,10 +219,12 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             stopService(new Intent(this, QuickballService.class));
             QuickballService.syncIfEnabled(this);
         }
+        WaterGate.attach(this);
     }
 
     @Override
     public boolean onUnbind(Intent intent) {
+        WaterGate.detach();
         sInstance = null;
         return super.onUnbind(intent);
     }
@@ -232,6 +235,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         CharSequence pkgCs = event.getPackageName();
         CharSequence cls = event.getClassName();
+        WaterGate.onWindow(pkgCs);
         ForegroundTracker.Result r = tracker().onWindow(pkgCs != null ? pkgCs.toString() : null,
                 cls != null ? cls.toString() : null, sTrackRecents);
         if (r.foreground != null) sCurrentForegroundPkg = r.foreground;

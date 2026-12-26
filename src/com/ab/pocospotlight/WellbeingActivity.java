@@ -4,6 +4,11 @@ import com.ab.pocospotlight.index.*;
 import com.ab.pocospotlight.usage.*;
 import com.ab.pocospotlight.health.*;
 import com.ab.pocospotlight.update.AppUpdater;
+import com.ab.pocospotlight.water.WaterPane;
+import com.ab.pocospotlight.ui.BarsView;
+import com.ab.pocospotlight.ui.LineBar;
+import com.ab.pocospotlight.ui.Look;
+import com.ab.pocospotlight.ui.RingView;
 
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
@@ -71,7 +76,7 @@ public class WellbeingActivity extends Activity {
     private static final int TOP_SEGMENTS = 5;
     private static final int LIST_PREVIEW = 8;
     // Material 3 motion curves.
-    private static final TimeInterpolator EMPHASIZED = new PathInterpolator(0.05f, 0.7f, 0.1f, 1f);
+    private static final TimeInterpolator EMPHASIZED = Look.EMPHASIZED;
     private static final TimeInterpolator EMPHASIZED_ACCEL = new PathInterpolator(0.3f, 0f, 0.8f, 0.15f);
     private static final TimeInterpolator STANDARD = new PathInterpolator(0.2f, 0f, 0f, 1f);
 
@@ -90,14 +95,17 @@ public class WellbeingActivity extends Activity {
 
     private int cBg, cCard, cText, cText2, cText3, cAccent, cOnAccent, cTrack, cTonal, cRipple, cOther;
     private int[] palette;
+    private Look look;
 
     public static final String EXTRA_TAB = "tab";
+    private static final int TAB_USAGE = 0, TAB_INFO = 1, TAB_WATER = 2; // values of EXTRA_TAB; Water sits in the middle
     private int tab;
     private int infoSeq;
     private final Set<String> openSections = new HashSet<>(); // App info cards the user expanded
     private ScrollView scroll;
-    private TextView titleView, tabUsage, tabInfo;
+    private TextView titleView, tabUsage, tabWater, tabInfo;
     private LinearLayout usagePane, infoPane;
+    private WaterPane waterPane;
     private TextView subtitle;
     private LinearLayout chipRow;
     private final TextView[][] chips = new TextView[DAYS][2];
@@ -133,7 +141,7 @@ public class WellbeingActivity extends Activity {
         }
         setContentView(buildUi());
         enterAnimation();
-        if (getIntent().getIntExtra(EXTRA_TAB, 0) == 1) selectTab(1);
+        selectTab(getIntent().getIntExtra(EXTRA_TAB, TAB_USAGE));
     }
 
     @Override
@@ -146,7 +154,8 @@ public class WellbeingActivity extends Activity {
     protected void onResume() {
         super.onResume();
         load();
-        if (tab == 1) loadInfo();
+        if (tab == TAB_INFO) loadInfo();
+        if (tab == TAB_WATER) waterPane.refresh();
     }
 
     private boolean isNight() {
@@ -154,16 +163,17 @@ public class WellbeingActivity extends Activity {
     }
 
     private void resolveColors() {
-        cBg = getColor(R.color.sp_bg);
-        cCard = getColor(R.color.wb_card);
-        cText = getColor(R.color.sp_text);
-        cText2 = getColor(R.color.sp_text_secondary);
-        cText3 = getColor(R.color.sp_text_tertiary);
-        cAccent = getColor(R.color.sp_accent);
-        cOnAccent = getColor(R.color.wb_on_accent);
-        cTrack = getColor(R.color.wb_track);
-        cTonal = getColor(R.color.wb_tonal);
-        cRipple = getColor(R.color.sp_fg_22);
+        look = new Look(this);
+        cBg = look.bg;
+        cCard = look.card;
+        cText = look.text;
+        cText2 = look.text2;
+        cText3 = look.text3;
+        cAccent = look.accent;
+        cOnAccent = look.onAccent;
+        cTrack = look.track;
+        cTonal = look.tonal;
+        cRipple = look.ripple;
         cOther = getColor(R.color.wb_other);
         palette = new int[]{getColor(R.color.wb_c1), getColor(R.color.wb_c2), getColor(R.color.wb_c3),
                 getColor(R.color.wb_c4), getColor(R.color.wb_c5)};
@@ -277,7 +287,7 @@ public class WellbeingActivity extends Activity {
 
     private void bindNow(boolean morph) {
         WellbeingStats.Day day = days[selected];
-        if (tab == 0) subtitle.setText(dayTitle(selected));
+        if (tab == TAB_USAGE) subtitle.setText(dayTitle(selected));
         updateChips();
 
         // Ring: top apps by time, the rest as "Other".
@@ -328,7 +338,7 @@ public class WellbeingActivity extends Activity {
         for (int h = 0; h < 24; h++) hv[h] = day.hourly[h];
         hourly.setValues(hv, true);
         int peak = day.peakHour();
-        hourlySub.setText(peak < 0 ? "No activity" : "Most active around " + hourLabel(peak, true));
+        hourlySub.setText(peak < 0 ? "No activity" : "Most active around " + Look.hourLabel(peak, true));
 
         float[] wv = new float[DAYS];
         for (int i = 0; i < DAYS; i++) wv[i] = days[i].totalMs;
@@ -459,6 +469,9 @@ public class WellbeingActivity extends Activity {
         usagePane = new LinearLayout(this);
         usagePane.setOrientation(LinearLayout.VERTICAL);
         col.addView(usagePane, new LinearLayout.LayoutParams(-1, -2));
+        waterPane = new WaterPane(this, look);
+        waterPane.setVisibility(View.GONE);
+        col.addView(waterPane, new LinearLayout.LayoutParams(-1, -2));
         infoPane = new LinearLayout(this);
         infoPane.setOrientation(LinearLayout.VERTICAL);
         infoPane.setVisibility(View.GONE);
@@ -509,7 +522,7 @@ public class WellbeingActivity extends Activity {
 
         // Hero: app breakdown ring.
         LinearLayout hero = card();
-        ring = new RingView(this);
+        ring = new RingView(look);
         hero.addView(ring, new LinearLayout.LayoutParams(-1, dp(236)));
         legend = new LinearLayout(this);
         legend.setOrientation(LinearLayout.VERTICAL);
@@ -546,11 +559,11 @@ public class WellbeingActivity extends Activity {
         hourCard.addView(cardTitle("Hourly activity"));
         hourlySub = text(13, cText2, false);
         hourCard.addView(hourlySub);
-        hourly = new BarsView(this);
+        hourly = new BarsView(look);
         String[] hl = new String[24];
-        for (int h = 0; h < 24; h += 6) hl[h] = hourLabel(h, false);
+        for (int h = 0; h < 24; h += 6) hl[h] = Look.hourLabel(h, false);
         hourly.labels = hl;
-        hourly.tip = h -> hourLabel(h, true) + "  " + WellbeingStats.formatDuration((long) hourly.target(h));
+        hourly.tip = h -> Look.hourLabel(h, true) + "  " + WellbeingStats.formatDuration((long) hourly.target(h));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, dp(150));
         hlp.topMargin = dp(12);
         hourCard.addView(hourly, hlp);
@@ -561,7 +574,7 @@ public class WellbeingActivity extends Activity {
         weekCard.addView(cardTitle("This week"));
         weeklySub = text(13, cText2, false);
         weekCard.addView(weeklySub);
-        weekly = new BarsView(this);
+        weekly = new BarsView(look);
         String[] wl = new String[DAYS];
         DateTimeFormatter one = DateTimeFormatter.ofPattern("EEEEE", Locale.getDefault());
         for (int i = 0; i < DAYS; i++) wl[i] = today.minusDays(DAYS - 1 - i).format(one);
@@ -702,15 +715,18 @@ public class WellbeingActivity extends Activity {
         bg.setCornerRadius(dp(22));
         seg.setBackground(bg);
         tabUsage = text(14, cText, true);
+        tabWater = text(14, cText2, true);
         tabInfo = text(14, cText2, true);
         tabUsage.setText("Usage");
+        tabWater.setText("Water");
         tabInfo.setText("App info");
-        TextView[] all = {tabUsage, tabInfo};
+        TextView[] all = {tabUsage, tabWater, tabInfo};
+        int[] ids = {TAB_USAGE, TAB_WATER, TAB_INFO};
         for (int i = 0; i < all.length; i++) {
-            final int idx = i;
+            final int id = ids[i];
             all[i].setGravity(Gravity.CENTER);
             all[i].setPadding(0, dp(9), 0, dp(9));
-            all[i].setOnClickListener(v -> selectTab(idx));
+            all[i].setOnClickListener(v -> selectTab(id));
             seg.addView(all[i], new LinearLayout.LayoutParams(0, -2, 1f));
         }
         styleTabs();
@@ -718,34 +734,41 @@ public class WellbeingActivity extends Activity {
     }
 
     private void styleTabs() {
-        TextView on = tab == 0 ? tabUsage : tabInfo;
-        TextView off = tab == 0 ? tabInfo : tabUsage;
+        TextView on = tab == TAB_USAGE ? tabUsage : tab == TAB_WATER ? tabWater : tabInfo;
+        for (TextView off : new TextView[]{tabUsage, tabWater, tabInfo}) {
+            off.setBackground(null);
+            off.setTextColor(cText2);
+        }
         GradientDrawable pill = new GradientDrawable();
         pill.setColor(cCard);
         pill.setCornerRadius(dp(18));
         on.setBackground(pill);
         on.setTextColor(cText);
-        off.setBackground(null);
-        off.setTextColor(cText2);
     }
 
     private void selectTab(int t) {
         if (t == tab) return;
+        boolean toRight = t != TAB_USAGE && (t == TAB_INFO || tab == TAB_USAGE);
+        View out = pane(tab), in = pane(t);
         tab = t;
         styleTabs();
-        titleView.setText(t == 0 ? "Digital Wellbeing" : "App info");
-        subtitle.setText(t == 0 ? dayTitle(selected) : "Version, prediction model, health and logs");
-        View in = t == 0 ? usagePane : infoPane;
-        View out = t == 0 ? infoPane : usagePane;
+        titleView.setText(t == TAB_USAGE ? "Digital Wellbeing" : t == TAB_WATER ? "Water" : "App info");
+        subtitle.setText(t == TAB_INFO ? "Version, prediction model, health and logs"
+                : dayTitle(t == TAB_USAGE ? selected : DAYS - 1));
         out.animate().cancel();
         in.animate().cancel();
         out.setVisibility(View.GONE);
         in.setVisibility(View.VISIBLE);
         in.setAlpha(0f);
-        in.setTranslationX(dp(t == 0 ? -28 : 28));
+        in.setTranslationX(dp(toRight ? 28 : -28));
         in.animate().alpha(1f).translationX(0f).setDuration(340).setInterpolator(EMPHASIZED).start();
         scroll.smoothScrollTo(0, 0);
-        if (t == 1) loadInfo();
+        if (t == TAB_INFO) loadInfo();
+        if (t == TAB_WATER) waterPane.refresh();
+    }
+
+    private View pane(int t) {
+        return t == TAB_USAGE ? usagePane : t == TAB_WATER ? waterPane : infoPane;
     }
 
     /** Everything the App info tab shows, read off the main thread. */
@@ -784,7 +807,7 @@ public class WellbeingActivity extends Activity {
                 if (seq != infoSeq || isFinishing()) return;
                 bindInfo(in, infoPane.getChildCount() == 0);
                 if (in.curveDue) SwitchSuggestions.refreshCurve(app, () -> main.post(() -> {
-                    if (!isFinishing() && !isDestroyed() && tab == 1) loadInfo();
+                    if (!isFinishing() && !isDestroyed() && tab == TAB_INFO) loadInfo();
                 }));
             });
         });
@@ -1129,10 +1152,7 @@ public class WellbeingActivity extends Activity {
     }
 
     private TextView small(String s) {
-        TextView t = text(12, cText3, false);
-        t.setText(s);
-        t.setPadding(dp(2), dp(6), 0, 0);
-        return t;
+        return look.small(s);
     }
 
     /** Live hit rate per day, averaged over the four places. */
@@ -1141,7 +1161,7 @@ public class WellbeingActivity extends Activity {
         for (int i = 0; i < in.daily.length; i++) if (in.daily[i] >= 0) latest = i;
         if (latest < 0) return; // the note above already says that live results are still to come
         c.addView(sectionLabel("Live, day by day"));
-        BarsView bars = new BarsView(this);
+        BarsView bars = new BarsView(look);
         LocalDate first = LocalDate.now().minusDays(in.daily.length - 1);
         bars.labels = new String[in.daily.length];
         float[] shown = new float[in.daily.length];
@@ -1316,16 +1336,7 @@ public class WellbeingActivity extends Activity {
     }
 
     private TextView button(String label, View.OnClickListener click) {
-        TextView b = text(14, cAccent, true);
-        b.setText(label);
-        b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(18), dp(11), dp(18), dp(11));
-        b.setBackground(ripple(cTonal, 22, false));
-        b.setOnClickListener(click);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(14);
-        b.setLayoutParams(lp);
-        return b;
+        return look.button(label, click);
     }
 
 
@@ -1529,7 +1540,7 @@ public class WellbeingActivity extends Activity {
             sub = text(12, cText2, false);
             mid.addView(name);
             mid.addView(sub);
-            bar = new LineBar(WellbeingActivity.this);
+            bar = new LineBar(look);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(6));
             blp.topMargin = dp(7);
             mid.addView(bar, blp);
@@ -1548,7 +1559,7 @@ public class WellbeingActivity extends Activity {
             detail.setOrientation(LinearLayout.VERTICAL);
             detail.setPadding(dp(54), dp(10), 0, dp(4));
             detail.setVisibility(View.GONE);
-            mini = new BarsView(WellbeingActivity.this);
+            mini = new BarsView(look);
             mini.touchable = false;
             detail.addView(mini, new LinearLayout.LayoutParams(-1, dp(56)));
             detailText = text(12, cText2, false);
@@ -1669,322 +1680,32 @@ public class WellbeingActivity extends Activity {
         return date;
     }
 
-    private static String hourLabel(int h, boolean longForm) {
-        int h12 = h % 12 == 0 ? 12 : h % 12;
-        String ap = h < 12 ? (longForm ? " AM" : "a") : (longForm ? " PM" : "p");
-        return h12 + ap;
-    }
-
     private LinearLayout card() {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setPadding(dp(20), dp(20), dp(20), dp(20));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(cCard);
-        bg.setCornerRadius(dp(26));
-        c.setBackground(bg);
-        return c;
+        return look.card();
     }
 
     private LinearLayout.LayoutParams cardLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.bottomMargin = dp(12);
-        return lp;
+        return look.cardLp();
     }
 
     private TextView cardTitle(String s) {
-        TextView t = text(18, cText, true);
-        t.setText(s);
-        return t;
+        return look.cardTitle(s);
     }
 
     private TextView text(float sp, int color, boolean medium) {
-        TextView t = new TextView(this);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        t.setTextColor(color);
-        if (medium) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        return t;
+        return look.text(sp, color, medium);
     }
 
     /** Rounded surface with a ripple; fill 0 = transparent until pressed. */
     private RippleDrawable ripple(int fill, int radiusDp, boolean transparent) {
-        GradientDrawable content = new GradientDrawable();
-        content.setColor(transparent ? 0 : fill);
-        content.setCornerRadius(dp(radiusDp));
-        GradientDrawable mask = new GradientDrawable();
-        mask.setColor(0xFFFFFFFF);
-        mask.setCornerRadius(dp(radiusDp));
-        return new RippleDrawable(ColorStateList.valueOf(cRipple), content, mask);
+        return look.ripple(fill, radiusDp, transparent);
     }
 
     private int dp(float v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
-    private static float lerp(float a, float b, float t) {
-        return a + (b - a) * t;
-    }
-
-    private static float[] fit(float[] a, int n) {
-        float[] out = new float[n];
-        System.arraycopy(a, 0, out, 0, Math.min(a.length, n));
-        return out;
+        return look.dp(v);
     }
 
     // ---------------------------------------------------------------- custom views
-
-    /** Donut of app shares; segments morph between days. */
-    private final class RingView extends View {
-        private final Paint arc = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint big = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint small = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint note = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF box = new RectF();
-        private float[] from = new float[0], to = new float[0];
-        private int[] colors = new int[0];
-        private float t = 1f;
-        private String c1 = "", c2 = "", c3 = "";
-        private ValueAnimator anim;
-
-        RingView(Context c) {
-            super(c);
-            arc.setStyle(Paint.Style.STROKE);
-            arc.setStrokeCap(Paint.Cap.BUTT);
-            big.setTextAlign(Paint.Align.CENTER);
-            big.setColor(cText);
-            big.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            big.setTextSize(sp(34));
-            small.setTextAlign(Paint.Align.CENTER);
-            small.setColor(cText2);
-            small.setTextSize(sp(14));
-            note.setTextAlign(Paint.Align.CENTER);
-            note.setColor(cAccent);
-            note.setTextSize(sp(12));
-        }
-
-        void setCenter(String a, String b, String c) {
-            c1 = a;
-            c2 = b;
-            c3 = c;
-            invalidate();
-        }
-
-        void setData(float[] fr, int[] cols, boolean animate) {
-            float[] cur = current(fr.length);
-            from = cur;
-            to = fr;
-            colors = cols;
-            if (anim != null) anim.cancel();
-            anim = ValueAnimator.ofFloat(0f, 1f);
-            anim.setDuration(animate ? 900 : 0);
-            anim.setInterpolator(EMPHASIZED);
-            anim.addUpdateListener(a -> {
-                t = (float) a.getAnimatedValue();
-                invalidate();
-            });
-            t = 0f;
-            anim.start();
-        }
-
-        private float[] current(int n) {
-            float[] f = fit(from, n), g = fit(to, n), out = new float[n];
-            for (int i = 0; i < n; i++) out[i] = lerp(f[i], g[i], t);
-            return out;
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float stroke = dp(20);
-            float size = Math.min(getWidth(), getHeight()) - dp(8);
-            float cx = getWidth() / 2f, cy = getHeight() / 2f;
-            float r = size / 2f - stroke / 2f;
-            box.set(cx - r, cy - r, cx + r, cy + r);
-            arc.setStrokeWidth(stroke);
-            arc.setColor(cTrack);
-            canvas.drawArc(box, 0, 360, false, arc);
-            float[] cur = current(colors.length);
-            int nonZero = 0;
-            for (float v : cur) if (v > 0.002f) nonZero++;
-            float gap = nonZero > 1 ? 2.4f : 0f;
-            float start = -90f;
-            for (int i = 0; i < cur.length; i++) {
-                float sweep = cur[i] * 360f;
-                if (sweep > gap + 0.3f) {
-                    arc.setColor(colors[i]);
-                    canvas.drawArc(box, start + gap / 2f, sweep - gap, false, arc);
-                }
-                start += sweep;
-            }
-            float y = cy + big.getTextSize() * 0.18f;
-            canvas.drawText(c1, cx, y, big);
-            canvas.drawText(c2, cx, y + sp(22), small);
-            if (!c3.isEmpty()) canvas.drawText(c3, cx, y + sp(40), note);
-        }
-    }
-
-    /** Animated bar chart with tooltips; weekly mode selects a day on tap. */
-    private final class BarsView extends View {
-        String[] labels;
-        boolean tapSelects;
-        boolean touchable = true;
-        IntFunction<String> tip;
-        java.util.function.IntConsumer listener;
-        int barColor = cAccent;
-        float full; // the value of a full bar; 0 = the highest bar is full
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint txt = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF r = new RectF();
-        private float[] from = new float[0], to = new float[0];
-        private float t = 1f;
-        private int selectedBar = -1, touched = -1;
-        private float avg = -1;
-        private String avgLabel;
-        private ValueAnimator anim;
-        private final Runnable clearTip = () -> {
-            touched = -1;
-            invalidate();
-        };
-
-        BarsView(Context c) {
-            super(c);
-            txt.setTextAlign(Paint.Align.CENTER);
-            txt.setTextSize(sp(11));
-            line.setStyle(Paint.Style.STROKE);
-            line.setStrokeWidth(dp(1.2f));
-            line.setPathEffect(new DashPathEffect(new float[]{dp(4), dp(4)}, 0));
-        }
-
-        float target(int i) {
-            return i >= 0 && i < to.length ? to[i] : 0;
-        }
-
-        void setSelected(int i) {
-            selectedBar = i;
-            invalidate();
-        }
-
-        void setAverage(float a, String label) {
-            avg = a;
-            avgLabel = label;
-        }
-
-        void setValues(float[] v, boolean animate) {
-            from = current(v.length);
-            to = v;
-            play(animate ? 650 : 0);
-        }
-
-        void replay() {
-            from = new float[to.length];
-            play(650);
-        }
-
-        private void play(long ms) {
-            if (anim != null) anim.cancel();
-            anim = ValueAnimator.ofFloat(0f, 1f);
-            anim.setDuration(ms);
-            anim.setInterpolator(EMPHASIZED);
-            anim.addUpdateListener(a -> {
-                t = (float) a.getAnimatedValue();
-                invalidate();
-            });
-            t = 0f;
-            anim.start();
-        }
-
-        private float[] current(int n) {
-            float[] f = fit(from, n), g = fit(to, n), out = new float[n];
-            for (int i = 0; i < n; i++) out[i] = lerp(f[i], g[i], t);
-            return out;
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            int n = to.length;
-            if (n == 0) return;
-            float[] cur = current(n);
-            float maxFrom = 0, maxTo = 0;
-            for (float v : fit(from, n)) maxFrom = Math.max(maxFrom, v);
-            for (float v : to) maxTo = Math.max(maxTo, v);
-            if (avg > 0) maxTo = Math.max(maxTo, avg);
-            float max = full > 0 ? full : lerp(maxFrom > 0 ? maxFrom : maxTo, maxTo, t);
-            float topPad = tip != null ? dp(26) : dp(2);
-            float bottomPad = labels != null ? dp(20) : 0;
-            float chartH = getHeight() - topPad - bottomPad;
-            float slot = getWidth() / (float) n;
-            float bw = Math.min(slot * 0.58f, dp(26));
-            for (int i = 0; i < n; i++) {
-                float cx = slot * (i + 0.5f);
-                r.set(cx - bw / 2, topPad, cx + bw / 2, topPad + chartH);
-                p.setColor(cTrack);
-                canvas.drawRoundRect(r, bw / 2, bw / 2, p);
-                float h = max > 0 ? cur[i] / max * chartH : 0;
-                if (h > 0.5f) {
-                    h = Math.max(h, bw);
-                    r.set(cx - bw / 2, topPad + chartH - h, cx + bw / 2, topPad + chartH);
-                    boolean hi = i == touched || (i == selectedBar);
-                    boolean dim = (selectedBar >= 0 || touched >= 0) && !hi;
-                    p.setColor(dim ? withAlpha(barColor, 0.45f) : barColor);
-                    canvas.drawRoundRect(r, bw / 2, bw / 2, p);
-                }
-                if (labels != null && i < labels.length && labels[i] != null) {
-                    txt.setColor(i == selectedBar ? cText : cText3);
-                    canvas.drawText(labels[i], labels.length == 24 ? cx - slot / 2 + txt.measureText(labels[i]) / 2 : cx,
-                            getHeight() - dp(4), txt);
-                }
-            }
-            if (avg > 0 && max > 0 && avgLabel != null) {
-                float y = topPad + chartH - avg / max * chartH;
-                line.setColor(cText3);
-                canvas.drawLine(0, y, getWidth(), y, line);
-            }
-            if (touched >= 0 && touched < n && tip != null) {
-                String s = tip.apply(touched);
-                txt.setTextSize(sp(12));
-                float tw = txt.measureText(s) + dp(16);
-                float cx = slot * (touched + 0.5f);
-                float left = Math.max(0, Math.min(getWidth() - tw, cx - tw / 2));
-                r.set(left, 0, left + tw, dp(22));
-                p.setColor(cText);
-                canvas.drawRoundRect(r, dp(11), dp(11), p);
-                txt.setColor(cBg);
-                canvas.drawText(s, left + tw / 2, dp(15.5f), txt);
-                txt.setTextSize(sp(11));
-            }
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent e) {
-            if (!touchable || to.length == 0) return false;
-            int i = Math.max(0, Math.min(to.length - 1, (int) (e.getX() / (getWidth() / (float) to.length))));
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                case MotionEvent.ACTION_MOVE:
-                    removeCallbacks(clearTip);
-                    if (touched != i) {
-                        touched = i;
-                        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
-                        invalidate();
-                    }
-                    return true;
-                case MotionEvent.ACTION_UP:
-                    if (tapSelects && listener != null) {
-                        touched = -1;
-                        invalidate();
-                        listener.accept(i);
-                    } else {
-                        postDelayed(clearTip, 2200);
-                    }
-                    return true;
-                case MotionEvent.ACTION_CANCEL:
-                    clearTip.run();
-                    return true;
-                default:
-                    return true;
-            }
-        }
-    }
 
     /** The learning curve on a 0 to 100% scale: the model as a solid line, recent apps only dashed. Touch shows a point. */
     private final class CurveView extends View {
@@ -2092,56 +1813,7 @@ public class WellbeingActivity extends Activity {
         }
     }
 
-    /** Thin rounded progress line that grows to its value. */
-    private final class LineBar extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF r = new RectF();
-        private float value, shown;
-        private int color = cAccent;
-        private ValueAnimator anim;
-
-        LineBar(Context c) {
-            super(c);
-        }
-
-        void setColor(int c) {
-            color = c;
-            invalidate();
-        }
-
-        void setFraction(float f) {
-            value = f;
-            if (anim != null) anim.cancel();
-            float start = shown;
-            anim = ValueAnimator.ofFloat(0f, 1f);
-            anim.setDuration(700);
-            anim.setInterpolator(EMPHASIZED);
-            anim.addUpdateListener(a -> {
-                shown = lerp(start, value, (float) a.getAnimatedValue());
-                invalidate();
-            });
-            anim.start();
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            float h = getHeight();
-            r.set(0, 0, getWidth(), h);
-            p.setColor(cTrack);
-            canvas.drawRoundRect(r, h / 2, h / 2, p);
-            if (shown > 0.001f) {
-                r.set(0, 0, Math.max(h, getWidth() * shown), h);
-                p.setColor(color);
-                canvas.drawRoundRect(r, h / 2, h / 2, p);
-            }
-        }
-    }
-
     private float sp(float v) {
-        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, getResources().getDisplayMetrics());
-    }
-
-    private static int withAlpha(int color, float a) {
-        return (Math.round(((color >>> 24) & 0xFF) * a) << 24) | (color & 0x00FFFFFF);
+        return look.sp(v);
     }
 }

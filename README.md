@@ -5,6 +5,7 @@ Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso
 ## Features
 - **5×1 Minimal Espresso Clock Widget**: Bold sans-serif-black system clock, date (EEE, d MMM), and time-of-day greeting (Good Morning / Good Afternoon / Good Evening / Good Night). Tapping the widget opens Spotlight Search.
 - **Away Time Widget**: How long you have been away from the phone since 6 AM, after the Nothing OS 5 widget. The bar runs from 6 AM to midnight and fills with time away; the needle is the time now. Resizes from 4×2 down to 2×2; tapping it shows the week. Needs Usage access.
+- **Strict Water Reminder**: Off until you turn it on in Digital Wellbeing → Water. When a drink is due, a full-screen block appears after you unlock the phone and stays until you tap "I drank", "I refilled it" or "I'm not near it". It learns from those answers at which hours of each weekday you are near your bottle, and mostly asks then, a bit early if you are usually away in the next hour. You enter the size of your bottle; the amount per drink is worked out from how many drinks empty it (1 L in 5 drinks = 200 ml each). Calls, ringing alarms and the emergency dialer still work. It can also ring and vibrate, both off by default. It is checked only on unlock, so it never wakes the phone, and everything stays on the phone. Android always leaves ways around it: force stop, uninstall, turning off accessibility, or safe mode.
 - **Automatic Updates**: Once a day, while the phone is idle, Spotlight looks for a newer GitHub release and installs it. Allow it once in App info → Updates, where you can also check by hand or turn it off. This is the only thing Spotlight uses the internet for, and it sends no personal data.
 - **Spotlight Search Overlay**:
   - **Priority Hierarchy**: Apps → Contacts → Deep System Settings → Recent-folder & Storage Files → Google Web Fallback.
@@ -38,10 +39,21 @@ src/com/ab/pocospotlight/
 ├── usage/     time-of-day apps, usage history, Wellbeing stats, app install/remove history, foreground-app tracking
 ├── health/    restart decision (RestartPolicy), restart watchdog (AppHealth), debug log
 ├── update/    in-app updates: rules (UpdatePolicy), download and install (AppUpdater)
-└── ui/        now-playing card and the rule for when it shows, app icon cache
+├── water/     water reminder: what is due and learned (WaterLog), the full-screen block (WaterGate, BlockRules), ring and vibration (WaterSound)
+└── ui/        now-playing card and the rule for when it shows, app icon cache, dashboard look and charts
+water-app/              the water reminder as an app of its own (see below)
 ```
 
 The top-level classes are the Android components named in the manifest. They stay in `com.ab.pocospotlight` on purpose: the phone stores their class names for widgets, accessibility and notification access, so moving them would switch those off after an update.
+
+## Water Reminder, the standalone app
+`water-app/` is the water reminder on its own, for people who don't use Spotlight: package `com.ab.waterreminder`, Android 8 or newer. It has only its manifest, icon, accessibility service and start screen; the reminder itself is the same code Spotlight uses (`water/`, `ui/Look`, `ui/RingView`, `ui/BarsView`, `ui/LineBar`). It has no internet permission, so it can't update itself either.
+
+```
+ANDROID_JAR=<sdk>/platforms/android-34/android.jar BUILD_TOOLS=<sdk>/build-tools/34.0.0 water-app/build.sh
+```
+
+This leaves `build/water/WaterReminder-unsigned.apk` for `apksigner`. Always sign it with the same key, or an update won't install over the old version. With both apps on one phone, turn the reminder on in only one of them: they keep separate logs and would both block.
 
 ## Versions
 `versionName` in `AndroidManifest.xml` is the release number: 1.4.1 is released as tag `v1.4.1`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
