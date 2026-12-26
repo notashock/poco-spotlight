@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AnalogClock takes its size from the dial and shrinks everything together; the visible shape is a view behind it. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <size
+        android:width="400dp"
+        android:height="400dp" />
+    <solid android:color="#00000000" />
+</shape>

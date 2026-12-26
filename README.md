@@ -3,8 +3,9 @@
 Lightweight, Apple Spotlight-style on-device search & minimalist **5×1 Espresso Clock** widget for Android (built for POCO / HyperOS).
 
 ## Features
-- **5×1 Minimal Espresso Clock Widget**: Bold sans-serif-black system clock, date (EEE, d MMM), and time-of-day greeting (Good Morning / Good Afternoon / Good Evening / Good Night). Tapping the widget opens Spotlight Search.
+- **Espresso Clock Widget**: Resizes from 2×1 to 5×2, with a layout for each size: time and date in a small row, the original pill in a wide row, and a dial from two rows up (with bold digits beside it when wide). Tap the dial to change its shape: circle, squircle or flower. While music plays it shows the track and its controls. Tapping anywhere else opens Spotlight Search.
 - **Away Time Widget**: How long you have been away from the phone since 6 AM, after the Nothing OS 5 widget. The bar runs from 6 AM to midnight and fills with time away; the needle is the time now. Resizes from 4×2 down to 2×2; tapping it shows the week. Needs Usage access.
+- **Away vs Usual Widget**: Today's away time against your average by the same time of day, learned from up to the last four weeks (kept only on the phone). The ring is the day from 6 AM to midnight, filled by time away, and the mark on it is your usual. Tap the ring to swap the difference for the total, or a day bar to see that day. Resizes from 4×2 down to 2×1. Needs Usage access.
 - **Strict Water Reminder**: Off until you turn it on in Digital Wellbeing → Water. When a drink is due, a full-screen block appears after you unlock the phone and stays until you tap "I drank", "I refilled it" or "I'm not near it". It learns from those answers at which hours of each weekday you are near your bottle, and mostly asks then, a bit early if you are usually away in the next hour. You enter the size of your bottle; the amount per drink is worked out from how many drinks empty it (1 L in 5 drinks = 200 ml each). With a second bottle, such as one at the office and one at home, each keeps its own level, and the times at which you refill them teach it which one you are using. **Log Water** in search, or a long press on the app icon, logs a drink in one tap. Calls, ringing alarms and the emergency dialer still work. It can also ring and vibrate, both off by default. It is checked only on unlock, so it never wakes the phone, and everything stays on the phone. Android always leaves ways around it: force stop, uninstall, turning off accessibility, or safe mode.
 - **Automatic Updates**: Once a day, while the phone is idle, Spotlight looks for a newer GitHub release and installs it. Allow it once in App info → Updates, where you can also check by hand or turn it off. This is the only thing Spotlight uses the internet for, and it sends no personal data.
 - **Spotlight Search Overlay**:
@@ -31,7 +32,8 @@ src/com/ab/pocospotlight/
 ├── IdleIndexOptimizerService                   idle-time index upkeep and the automatic restart check
 ├── WidgetTimer                                 half-hourly widget refresh that never wakes the phone
 ├── UpdateService, UpdateReceiver              daily update job and the installer's answer
-├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider, AwayTimeWidgetProvider   home-screen widgets
+├── ClockWidgetProvider, SpotlightWidgetProvider, TimeAppsWidgetProvider, AwayTimeWidgetProvider, AwayCompareWidgetProvider   home-screen widgets
+├── WidgetSize                                 which layout fits a resized widget
 ├── AwayTimeActivity                           a week of time away from the phone, opened from its widget
 ├── SpotlightApp, SpotlightFileProvider         app startup, file sharing for search results
 ├── search/    ranking, matching, learned picks, recents; result rows (AppEntry, ActionEntry, SettingEntry, SearchItem)

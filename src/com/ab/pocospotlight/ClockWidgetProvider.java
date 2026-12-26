@@ -9,18 +9,22 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -29,14 +33,27 @@ import java.util.Calendar;
 import java.util.List;
 
 /**
- * Clock pill. While music plays the greeting and mic give way to the track and prev / play-pause / next.
+ * Clock with a layout for each size class: time and date in one short row, the pill in one wide row, a dial
+ * from two rows up, and dial plus digits when that is wide too. Tapping the dial changes its shape; tapping
+ * elsewhere opens search. While music plays the greeting and mic give way to the track and its controls.
  * MediaListenerService calls refresh() when playback changes; needs Notification access to see sessions.
  */
 public class ClockWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_MEDIA = "com.ab.pocospotlight.CLOCK_MEDIA";
     private static final String ACTION_GREETING = "com.ab.pocospotlight.CLOCK_GREETING";
+    private static final String ACTION_SHAPE = "com.ab.pocospotlight.CLOCK_SHAPE";
     private static final String EXTRA_KEY = "media_key";
+    private static final String PREFS = "clock_widget";
+    private static final int[] DIALS = {R.drawable.dial_circle, R.drawable.dial_squircle, R.drawable.dial_flower};
+    /** Below this width (dp) the track controls are only play / pause, so the title stays readable. */
+    private static final int ALL_CONTROLS_MIN_DP = 300;
+    /** Below this width (dp) the pill shows smaller digits without AM / PM next to a track. */
+    private static final int FULL_PILL_MIN_DP = 380;
+    /** Below this width (dp) one short row has no room for full-size digits next to a button. */
+    private static final int SMALL_ROW_MIN_DP = 140;
+    /** Below this height (dp) the dial-and-digits layout drops the greeting. */
+    private static final int FULL_HEIGHT_MIN_DP = 140;
     private static final int KEY_PREV = 1, KEY_TOGGLE = 2, KEY_NEXT = 3;
     // shortcut: a paused player stays on the widget until the next refresh after this; add an alarm if it lingers.
     private static final long PAUSED_KEEP_MS = 10 * 60_000L;
@@ -57,6 +74,10 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                 refresh(app);
                 result.finish();
             }, 450);
+        } else if (ACTION_SHAPE.equals(action)) {
+            nextShape(context, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0));
+            sLastKey = null;
+            refresh(context);
         } else if (ACTION_GREETING.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
                 || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
             sLastKey = null;
@@ -68,6 +89,28 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
         sLastKey = null;
         refresh(context);
+    }
+
+    @Override
+    public void onAppWidgetOptionsChanged(Context context, AppWidgetManager awm, int id, Bundle options) {
+        sLastKey = null; // resized: another layout may fit
+        refresh(context);
+    }
+
+    @Override
+    public void onDeleted(Context context, int[] ids) {
+        SharedPreferences.Editor ed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        for (int id : ids) ed.remove("shape_" + id);
+        ed.apply();
+    }
+
+    private static int shape(Context ctx, int id) {
+        return Math.floorMod(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("shape_" + id, 0), DIALS.length);
+    }
+
+    private static void nextShape(Context ctx, int id) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putInt("shape_" + id, (shape(ctx, id) + 1) % DIALS.length).apply();
     }
 
     /** Rebuilds every clock widget; skipped when nothing visible changed. */
@@ -95,32 +138,65 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         String key = greeting + '|' + show + '|' + playing + '|' + title + '|' + artist + '|' + (c == null ? "" : c.getPackageName());
         if (key.equals(sLastKey)) return;
 
-        RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_clock);
-        views.setTextViewText(R.id.clock_greeting, greeting);
-        views.setOnClickPendingIntent(R.id.widget_root, searchIntent(ctx, false, 0));
-        views.setOnClickPendingIntent(R.id.widget_btn_mic, searchIntent(ctx, true, 1));
-        views.setViewVisibility(R.id.clock_info, show ? View.GONE : View.VISIBLE);
-        views.setViewVisibility(R.id.widget_btn_mic, show ? View.GONE : View.VISIBLE);
-        views.setViewVisibility(R.id.clock_media, show ? View.VISIBLE : View.GONE);
-        if (show) {
-            views.setTextViewText(R.id.clock_media_title, title);
-            views.setTextViewText(R.id.clock_media_artist, artist);
-            views.setViewVisibility(R.id.clock_media_artist, artist.isEmpty() ? View.GONE : View.VISIBLE);
-            views.setImageViewResource(R.id.clock_media_play, playing ? R.drawable.ic_media_pause : R.drawable.ic_media_play);
-            views.setContentDescription(R.id.clock_media_play, playing ? "Pause" : "Play");
-            views.setOnClickPendingIntent(R.id.clock_media_prev, mediaIntent(ctx, KEY_PREV));
-            views.setOnClickPendingIntent(R.id.clock_media_play, mediaIntent(ctx, KEY_TOGGLE));
-            views.setOnClickPendingIntent(R.id.clock_media_next, mediaIntent(ctx, KEY_NEXT));
-            PendingIntent player = playerIntent(ctx, c);
-            if (player != null) views.setOnClickPendingIntent(R.id.clock_media_text, player);
-        }
+        PendingIntent player = show ? playerIntent(ctx, c) : null;
         try {
-            awm.updateAppWidget(ids, views);
+            for (int id : ids) {
+                awm.updateAppWidget(id, build(ctx, id, awm.getAppWidgetOptions(id), greeting, show, playing, title, artist, player));
+            }
             sLastKey = key;
             DebugLog.i("media", "clock widget: " + (show ? (playing ? "playing " : "paused ") + c.getPackageName() : "clock only"));
         } catch (RuntimeException e) {
             DebugLog.e("widget", "clock widget update failed", e); // never crash the media listener
         }
+    }
+
+    /** One widget in the layout for its size. The layouts share view ids; a view a layout lacks is skipped. */
+    static RemoteViews build(Context ctx, int id, Bundle options, String greeting, boolean show, boolean playing,
+                             String title, String artist, PendingIntent player) {
+        WidgetSize size = WidgetSize.of(options, WidgetSize.WIDE);
+        int[] dp = WidgetSize.dp(options);
+        boolean low = size == WidgetSize.WIDE_TALL && dp[1] < FULL_HEIGHT_MIN_DP;
+        int layout;
+        switch (size) {
+            case SMALL: layout = R.layout.widget_clock_small; break;
+            case SQUARE: layout = R.layout.widget_clock_square; break;
+            case WIDE_TALL: layout = R.layout.widget_clock_tall; break;
+            default: layout = R.layout.widget_clock;
+        }
+        RemoteViews views = new RemoteViews(ctx.getPackageName(), layout);
+        views.setTextViewText(R.id.clock_greeting, greeting);
+        views.setOnClickPendingIntent(R.id.widget_root, searchIntent(ctx, false, 0));
+        views.setOnClickPendingIntent(R.id.widget_btn_mic, searchIntent(ctx, true, 1));
+        views.setImageViewResource(R.id.clock_dial_shape, DIALS[shape(ctx, id)]);
+        views.setOnClickPendingIntent(R.id.clock_dial, shapeIntent(ctx, id));
+        boolean narrowPill = size == WidgetSize.WIDE && dp[0] > 0 && dp[0] < ALL_CONTROLS_MIN_DP;
+        boolean tightPill = narrowPill || (show && size == WidgetSize.WIDE && dp[0] > 0 && dp[0] < FULL_PILL_MIN_DP);
+        // Set every time: the launcher reuses the old views, with whatever size they had.
+        int digits = size == WidgetSize.WIDE_TALL ? (low ? 32 : 44)
+                : size == WidgetSize.WIDE ? (tightPill ? 30 : 38)
+                : show && dp[0] < SMALL_ROW_MIN_DP ? 18 : 24;
+        views.setTextViewTextSize(R.id.clock_time, TypedValue.COMPLEX_UNIT_SP, digits);
+        views.setViewVisibility(R.id.clock_ampm, tightPill ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.clock_search_hint, narrowPill ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.clock_info, show || low ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.widget_btn_mic, show || narrowPill ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.clock_media, show ? View.VISIBLE : View.GONE);
+        views.setViewVisibility(R.id.clock_media_title, show ? View.VISIBLE : View.GONE);
+        if (show) {
+            views.setTextViewText(R.id.clock_media_title, title);
+            views.setTextViewText(R.id.clock_media_artist, artist);
+            views.setViewVisibility(R.id.clock_media_artist, artist.isEmpty() ? View.GONE : View.VISIBLE);
+            int skip = dp[0] > 0 && dp[0] < ALL_CONTROLS_MIN_DP ? View.GONE : View.VISIBLE;
+            views.setViewVisibility(R.id.clock_media_prev, skip);
+            views.setViewVisibility(R.id.clock_media_next, skip);
+            views.setImageViewResource(R.id.clock_media_play, playing ? R.drawable.ic_media_pause : R.drawable.ic_media_play);
+            views.setContentDescription(R.id.clock_media_play, playing ? "Pause" : "Play");
+            views.setOnClickPendingIntent(R.id.clock_media_prev, mediaIntent(ctx, KEY_PREV));
+            views.setOnClickPendingIntent(R.id.clock_media_play, mediaIntent(ctx, KEY_TOGGLE));
+            views.setOnClickPendingIntent(R.id.clock_media_next, mediaIntent(ctx, KEY_NEXT));
+            if (player != null) views.setOnClickPendingIntent(R.id.clock_media_text, player);
+        }
+        return views;
     }
 
     /** The playing session, else the most recent one; null without Notification access. */
@@ -208,6 +284,13 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     private static PendingIntent mediaIntent(Context ctx, int key) {
         Intent i = new Intent(ctx, ClockWidgetProvider.class).setAction(ACTION_MEDIA).putExtra(EXTRA_KEY, key);
         return PendingIntent.getBroadcast(ctx, 10 + key, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static PendingIntent shapeIntent(Context ctx, int id) {
+        Intent i = new Intent(ctx, ClockWidgetProvider.class).setAction(ACTION_SHAPE)
+                .setData(Uri.parse("clock:" + id)) // extras alone don't tell two widgets apart
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id);
+        return PendingIntent.getBroadcast(ctx, 31, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     /** Tapping the track opens the player: its own session screen, else its launcher activity. */

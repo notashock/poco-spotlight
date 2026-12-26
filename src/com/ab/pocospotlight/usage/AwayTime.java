@@ -18,9 +18,14 @@ public final class AwayTime {
     /** The counted day is 6 AM to midnight, as on Nothing OS, so a night's sleep does not swamp the number. */
     public static final int FIRST_HOUR = 6;
 
+    /** Half hours in a counted day. */
+    public static final int SLOTS = 36;
+
     public static final class Day {
         public final long start, end;
         public long awayMs;
+        /** awayMs split over the day's half hours, to compare days at the same time of day. */
+        final long[] slotMs = new long[SLOTS];
         /** False when the history starts partway through the day, so its total is too low. */
         public boolean complete;
 
@@ -104,7 +109,12 @@ public final class AwayTime {
     private static void add(Day[] days, long from, long to) {
         for (Day d : days) {
             long a = Math.max(from, d.start), b = Math.min(to, d.end);
-            if (b > a) d.awayMs += b - a;
+            if (b <= a) continue;
+            d.awayMs += b - a;
+            long slot = (d.end - d.start) / SLOTS;
+            for (int i = (int) Math.min(SLOTS - 1, (a - d.start) / slot); i < SLOTS && d.start + i * slot < b; i++) {
+                d.slotMs[i] += Math.min(b, d.start + (i + 1) * slot) - Math.max(a, d.start + i * slot);
+            }
         }
     }
 

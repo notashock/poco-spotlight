@@ -6,8 +6,10 @@
     <string name="time_apps_widget_desc">The apps you usually open at this time of day</string>
     <string name="away_time_widget_name">Away time</string>
     <string name="away_time_widget_desc">How long you have been away from your phone today</string>
+    <string name="away_compare_widget_name">Away vs usual</string>
+    <string name="away_compare_widget_desc">Today\'s time away from your phone against your usual by this time</string>
     <string name="clock_widget_name">Minimal Espresso Clock</string>
-    <string name="clock_widget_desc">5×1 clock with greeting &amp; tap-to-search</string>
+    <string name="clock_widget_desc">Clock from 2×1 to 5×2 with greeting &amp; tap-to-search</string>
     <string name="spotlight_widget_desc">5×1 Spotlight search bar</string>
     <string name="accessibility_desc">Allows Spotlight to take screenshots, toggle split screen, and lock screen on command.</string>
     <string name="log_water">Log water</string>
