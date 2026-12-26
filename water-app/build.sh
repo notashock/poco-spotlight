@@ -8,14 +8,19 @@ exe=""; sep=":"
 case "$(uname -s)" in MINGW*|MSYS*) exe=".exe"; sep=";";; esac
 aapt2="$BUILD_TOOLS/aapt2$exe"
 rm -rf "$out"
-mkdir -p "$out/flat" "$out/gen" "$out/classes" "$out/dex"
+mkdir -p "$out/gen" "$out/classes" "$out/dex"
 
 # Its own resources, plus the few of Spotlight's that the shared screens use.
 "$aapt2" compile --dir water-app/res -o "$out/app.zip"
-"$aapt2" compile -o "$out/flat" res/values/colors.xml res/values-night/colors.xml res/drawable/ic_water.xml
+# Copied first, because aapt2 on Windows takes a folder but not single files with forward slashes.
+for f in values/colors.xml values-night/colors.xml drawable/ic_water.xml; do
+    mkdir -p "$out/shared/${f%/*}"
+    cp "res/$f" "$out/shared/$f"
+done
+"$aapt2" compile --dir "$out/shared" -o "$out/shared.zip"
 # The shared code reads com.ab.pocospotlight.R, so R is generated under that name.
 "$aapt2" link -I "$ANDROID_JAR" --manifest water-app/AndroidManifest.xml --custom-package com.ab.pocospotlight \
-    --java "$out/gen" -o "$out/base.apk" "$out/app.zip" "$out"/flat/*.flat
+    --java "$out/gen" -o "$out/base.apk" "$out/app.zip" "$out/shared.zip"
 
 # -sourcepath pulls in only the shared classes the app really uses.
 # -parameters: without it, d8 34.0.0 crashes on enums compiled by JDK 21.
