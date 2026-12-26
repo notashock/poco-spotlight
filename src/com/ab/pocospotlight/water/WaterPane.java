@@ -7,6 +7,8 @@ import com.ab.pocospotlight.ui.RingView;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.provider.Settings;
 import android.view.View;
@@ -24,6 +26,9 @@ public final class WaterPane extends LinearLayout {
 
     private static final int DAYS = 7;
     private static final int[] GOALS = {1500, 2000, 2500, 3000, 3500, 4000};
+    private static final int[] GAPS = {0, 30, 45, 60, 90, 120, 180}; // minutes
+    private static final String[] STYLES = {"Strict block", "Block with a Later button", "Notification"}; // as in WaterLog.Style
+    private static final String NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
 
     private final Activity host;
     private final Look look;
@@ -35,12 +40,28 @@ public final class WaterPane extends LinearLayout {
         setOrientation(VERTICAL);
     }
 
-    /** Changes the saved log and shows the result. */
+    // Also follows answers given on the block or the notification while this screen is open.
+    private final SharedPreferences.OnSharedPreferenceChangeListener onChange = (p, key) -> {
+        if (WaterGate.KEY.equals(key)) refresh();
+    };
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        WaterGate.prefs(host).registerOnSharedPreferenceChangeListener(onChange);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        WaterGate.prefs(host).unregisterOnSharedPreferenceChangeListener(onChange);
+    }
+
+    /** Changes the saved log; onChange then shows the result. */
     private void editWater(java.util.function.Consumer<WaterLog> change) {
         WaterLog w = WaterGate.load(host);
         change.accept(w);
         WaterGate.save(host, w);
-        refresh();
     }
 
     /** Reads the log again and rebuilds the cards. */
@@ -49,7 +70,7 @@ public final class WaterPane extends LinearLayout {
         int water = look.water;
         long today = LocalDate.now().toEpochDay();
         removeAllViews();
-        boolean works = w.enabled && WaterGate.running() && WaterGate.canSeeCalls(host);
+        boolean works = w.enabled && WaterGate.running() && WaterGate.allowed(host, w);
         if (!works) addView(reminderCard(w), look.cardLp()); // setting up comes first
 
         LinearLayout hero = look.card();
@@ -92,6 +113,7 @@ public final class WaterPane extends LinearLayout {
         addView(bottle, look.cardLp());
 
         if (works) addView(reminderCard(w), look.cardLp());
+        addView(settingsCard(w), look.cardLp());
 
         LinearLayout week = look.card();
         week.addView(look.cardTitle("This week"));
@@ -120,16 +142,16 @@ public final class WaterPane extends LinearLayout {
                 : "Chance for each hour, learnt from " + answers + (answers == 1 ? " answer. " : " answers. ")
                 + "Reminders favour hours at the dashed line, " + WaterLog.REMIND_PERCENT + "%, or above."));
         BarsView hours = new BarsView(look);
-        int n = WaterLog.END_HOUR - WaterLog.FIRST_HOUR;
+        int first = w.startHour(), n = w.endHour() - first;
         hours.barColor = water;
         hours.full = 100;
         hours.labels = new String[n];
         float[] chance = new float[n];
         for (int i = 0; i < n; i++) {
-            chance[i] = w.nearPercent(WaterLog.FIRST_HOUR + i);
-            if (i % 4 == 0) hours.labels[i] = Look.hourLabel(WaterLog.FIRST_HOUR + i, false);
+            chance[i] = w.nearPercent(first + i);
+            if (i % 4 == 0) hours.labels[i] = Look.hourLabel(first + i, false);
         }
-        hours.tip = i -> Look.hourLabel(WaterLog.FIRST_HOUR + i, true) + "  " + Math.round(chance[i]) + "%";
+        hours.tip = i -> hour(first + i) + "  " + Math.round(chance[i]) + "%";
         hours.setAverage(WaterLog.REMIND_PERCENT, "");
         hours.setValues(chance, false);
         hours.setContentDescription("Chance of being near the bottle for each hour");
@@ -141,27 +163,30 @@ public final class WaterPane extends LinearLayout {
 
     private View reminderCard(WaterLog w) {
         LinearLayout c = look.card();
-        boolean service = WaterGate.running(), calls = WaterGate.canSeeCalls(host);
-        boolean works = w.enabled && service && calls;
-        c.addView(look.cardTitle(works ? "Strict reminder is on" : w.enabled ? "Strict reminder can't run" : "Strict reminder is off"));
-        c.addView(look.small("When a drink is due, the phone is blocked after you unlock it until you answer. Calls, ringing alarms "
-                + "and the emergency dialer still work. It asks from " + Look.hourLabel(WaterLog.FIRST_HOUR, true) + " to "
-                + Look.hourLabel(WaterLog.END_HOUR, true) + "."));
+        boolean service = WaterGate.running(), allowed = WaterGate.allowed(host, w), notify = w.style == WaterLog.Style.NOTIFY;
+        c.addView(look.cardTitle(!w.enabled ? "Reminder is off" : service && allowed ? "Reminder is on" : "Reminder can't run"));
+        c.addView(look.small((notify ? "When a drink is due, a notification appears after you unlock the phone. Swipe it away to be reminded 10 minutes later."
+                : "When a drink is due, the phone is blocked after you unlock it until you answer"
+                + (w.style == WaterLog.Style.LATER ? " or ask for 10 more minutes" : "")
+                + ". Calls, ringing alarms and the emergency dialer still work.")));
         if (!service) {
             String app = host.getApplicationInfo().loadLabel(host.getPackageManager()).toString();
-            c.addView(look.small("First, turn on " + app + " under Accessibility. The block needs it to stay on top of other apps."
+            c.addView(look.small("First, turn on " + app + " under Accessibility. The reminder needs it to "
+                    + (notify ? "keep running." : "stay on top of other apps.")
                     + (Build.VERSION.SDK_INT >= 33 ? " If Android refuses: open App info, tap ⋮ at the top, then Allow restricted settings, and try again." : "")));
             c.addView(look.button("Open Accessibility", v -> host.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))));
             if (Build.VERSION.SDK_INT >= 33) c.addView(look.button("Open App info", v -> openAppInfo()));
-        } else if (!calls) {
-            c.addView(look.button("Allow phone access, so calls come through", v -> {
-                if (askedPhone && !host.shouldShowRequestPermissionRationale(android.Manifest.permission.READ_PHONE_STATE)) {
-                    openAppInfo();
-                    return;
+        } else if (!allowed && notify) {
+            c.addView(look.button("Allow notifications", v -> {
+                if (Build.VERSION.SDK_INT >= 33 && host.checkSelfPermission(NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    askFor(NOTIFICATIONS);
+                } else {
+                    host.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, host.getPackageName()));
                 }
-                askedPhone = true;
-                host.requestPermissions(new String[]{android.Manifest.permission.READ_PHONE_STATE}, 2); // onResume follows the answer
             }));
+        } else if (!allowed) {
+            c.addView(look.button("Allow phone access, so calls come through", v -> askFor(android.Manifest.permission.READ_PHONE_STATE)));
         } else if (!w.enabled) {
             c.addView(look.button("Turn on", v -> {
                 if (w.bottleKnown()) editWater(l -> l.enabled = true);
@@ -178,11 +203,62 @@ public final class WaterPane extends LinearLayout {
         return c;
     }
 
+    private View settingsCard(WaterLog w) {
+        LinearLayout c = look.card();
+        c.addView(look.cardTitle("How to remind you"));
+        c.addView(look.button("Style: " + STYLES[w.style.ordinal()], v -> pick("Style", STYLES, w.style.ordinal(),
+                (l, i) -> l.style = WaterLog.Style.values()[i])));
+        int start = w.startHour(), end = w.endHour();
+        c.addView(look.button("From: " + hour(start), v -> pick("Remind me from", hours(0, end - 1), start,
+                (l, i) -> l.setHours(i, l.endHour()))));
+        c.addView(look.button("Until: " + hour(end), v -> pick("Remind me until", hours(start + 1, 24), end - start - 1,
+                (l, i) -> l.setHours(l.startHour(), start + 1 + i))));
+        String[] gaps = new String[GAPS.length];
+        int at = 0;
+        for (int i = 0; i < GAPS.length; i++) {
+            gaps[i] = GAPS[i] == 0 ? "Automatic, from your goal" : GAPS[i] == 60 ? "Every hour" : "Every " + minutes(GAPS[i]);
+            if (GAPS[i] == w.gapMinutes()) at = i;
+        }
+        int gap = at;
+        c.addView(look.button("How often: " + (w.gapMinutes() == 0 ? "Automatic, about every " + minutes(Math.round(w.gapMs() / 60_000f))
+                : gaps[gap]), v -> pick("How often", gaps, gap, (l, i) -> l.setGapMinutes(GAPS[i]))));
+        c.addView(look.button("Vibrate: " + (w.vibrate ? "On" : "Off"), v -> editWater(l -> l.vibrate = !l.vibrate)));
+        c.addView(look.small("The time counts from your last drink, and the reminder comes at the next unlock after that. "
+                + "It still skips hours when you are usually away from your bottle."));
+        return c;
+    }
+
+    private static String hour(int h) {
+        return Look.hourLabel(h % 24, true);
+    }
+
+    private static String[] hours(int first, int last) {
+        String[] names = new String[last - first + 1];
+        for (int i = 0; i < names.length; i++) names[i] = hour(first + i);
+        return names;
+    }
+
+    /** "45 minutes", "1 hour", "1 h 30 min". */
+    private static String minutes(int m) {
+        if (m < 60) return m + " minutes";
+        if (m % 60 != 0) return m / 60 + " h " + m % 60 + " min";
+        return m == 60 ? "1 hour" : m / 60 + " hours";
+    }
+
+    private void askFor(String permission) {
+        if (asked.contains(permission) && !host.shouldShowRequestPermissionRationale(permission)) {
+            openAppInfo();
+            return;
+        }
+        asked.add(permission);
+        host.requestPermissions(new String[]{permission}, 2); // onResume follows the answer
+    }
+
     private void openAppInfo() {
         host.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + host.getPackageName())));
     }
 
-    private boolean askedPhone; // a second refusal makes Android stop showing the question
+    private final java.util.Set<String> asked = new java.util.HashSet<>(); // a second refusal makes Android stop showing the question
 
     private void pickGoal(int now) {
         String[] names = new String[GOALS.length];
@@ -191,9 +267,13 @@ public final class WaterPane extends LinearLayout {
             names[i] = WaterLog.amount(GOALS[i]);
             if (GOALS[i] == now) at = i;
         }
-        new android.app.AlertDialog.Builder(host).setTitle("Daily goal")
+        pick("Daily goal", names, at, (l, i) -> l.goalMl = GOALS[i]);
+    }
+
+    private void pick(String title, String[] names, int at, java.util.function.ObjIntConsumer<WaterLog> set) {
+        new android.app.AlertDialog.Builder(host).setTitle(title)
                 .setSingleChoiceItems(names, at, (d, i) -> {
-                    editWater(l -> l.goalMl = GOALS[i]);
+                    editWater(l -> set.accept(l, i));
                     d.dismiss();
                 })
                 .setNegativeButton("Cancel", null).show();

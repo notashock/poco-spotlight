@@ -219,7 +219,7 @@ public class SpotlightAccessibilityService extends AccessibilityService {
             stopService(new Intent(this, QuickballService.class));
             QuickballService.syncIfEnabled(this);
         }
-        WaterGate.attach(this);
+        WaterGate.attach(this, new Intent(this, WellbeingActivity.class).putExtra(WellbeingActivity.EXTRA_TAB, WellbeingActivity.TAB_WATER));
     }
 
     @Override

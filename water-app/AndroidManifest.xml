@@ -10,6 +10,8 @@
 
     <!-- The block steps aside for calls. There is no internet permission: nothing can leave the phone. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <queries>
         <intent>
@@ -37,6 +39,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The buttons of the water notification. -->
+        <receiver
+            android:name="com.ab.pocospotlight.water.WaterNotice"
+            android:exported="false" />
 
         <service
             android:name=".WaterService"

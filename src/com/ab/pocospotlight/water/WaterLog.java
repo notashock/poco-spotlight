@@ -14,11 +14,11 @@ import java.util.TreeMap;
  */
 public final class WaterLog {
 
-    public static final int FIRST_HOUR = 7, END_HOUR = 23; // never asks outside these hours
     public static final int REMIND_PERCENT = 70;
     static final int LEARN_ANSWERS = 5;      // an hour with fewer answers is still being learned, so it asks
     static final int RETRY_DAYS = 7;         // a quiet hour is asked again this often, in case the routine changed
     static final long PAUSE_MS = 30 * 60_000L; // after "Not near it" and "Refilled"
+    static final long LATER_MS = 10 * 60_000L;
     private static final long MIN_GAP_MS = 45 * 60_000L, MAX_GAP_MS = 180 * 60_000L;
     private static final int HOUR_CAP = 20;  // past this many answers both counts are halved: old habits fade
     private static final int KEEP_DAYS = 30;
@@ -27,10 +27,18 @@ public final class WaterLog {
     private static final int FIRST_GUESS_ML = 250; // per drink, until the first bottle was emptied
     public static final int MIN_BOTTLE_ML = 100, MAX_BOTTLE_ML = 5000;
 
-    public enum Answer { DRANK, REFILLED, NOT_NEAR }
+    /** LATER only postpones the question; the others answer it. */
+    public enum Answer { DRANK, REFILLED, NOT_NEAR, LATER }
+
+    /** How it asks: a block, a block that can be postponed, or a notification. */
+    public enum Style { STRICT, LATER, NOTIFY }
 
     public boolean enabled;
     public int goalMl = 2000;
+    public Style style = Style.STRICT;
+    public boolean vibrate;
+    private int gapMinutes;                  // at least this long between drinks; 0 = worked out from the goal
+    private int startHour = 7, endHour = 23; // never asks outside these hours; 24 = midnight
     private int bottleMl = 1000;
     private boolean bottleKnown; // the user entered the size
     private int sips;            // drinks since the last refill
@@ -38,6 +46,7 @@ public final class WaterLog {
     private final List<Integer> perDrink = new ArrayList<>(); // ml per drink of the latest emptied bottles
     public long lastDrinkAt;
     private long pausedUntil;
+    private long laterUntil; // the question is waiting, but not shown before this
     private long pendingDay = Long.MIN_VALUE; // the day of a question that is still waiting for its answer
     private final int[] near = new int[24], asked = new int[24];
     private final long[] askedDay = new long[24];
@@ -46,13 +55,15 @@ public final class WaterLog {
 
     // ---------------------------------------------------------------- asking
 
-    /** Whether the phone should be blocked now. Once true it stays true that day until answer() or drink(). */
+    /** Whether to ask now. Once true it stays true that day until answer() or drink(), except while postponed. */
     public boolean due(long now, long day, int hour) {
-        if (!enabled || hour < FIRST_HOUR || hour >= END_HOUR) return false;
+        if (!enabled || hour < startHour || hour >= endHour) return false;
+        long later = laterUntil - now;
+        if (later > 0 && later <= LATER_MS) return false; // longer: the clock was set back
         if (pendingDay == day) return true;
         if (ml(day) >= goalMl) return false;
         long pause = pausedUntil - now;
-        if (pause > 0 && pause <= PAUSE_MS) return false; // longer: the clock was set back
+        if (pause > 0 && pause <= PAUSE_MS) return false;
         long since = now - lastDrinkAt;
         if (since >= 0 && since < gapMs()) return false;
         if (!worthAsking(day, hour)) return false;
@@ -64,10 +75,40 @@ public final class WaterLog {
         return asked[hour] < LEARN_ANSWERS || nearPercent(hour) >= REMIND_PERCENT || day - askedDay[hour] >= RETRY_DAYS;
     }
 
-    /** Spreads the goal evenly over the waking hours. */
-    long gapMs() {
-        long gap = (END_HOUR - FIRST_HOUR) * 3_600_000L * drinkMl() / goalMl;
+    /** A question is waiting for its answer. */
+    public boolean pending() {
+        return pendingDay != Long.MIN_VALUE;
+    }
+
+    /** The chosen gap, or else the goal spread evenly over the hours in which it may ask. */
+    public long gapMs() {
+        if (gapMinutes > 0) return gapMinutes * 60_000L;
+        long gap = (endHour - startHour) * 3_600_000L * drinkMl() / goalMl;
         return Math.max(MIN_GAP_MS, Math.min(MAX_GAP_MS, gap));
+    }
+
+    public int gapMinutes() {
+        return gapMinutes;
+    }
+
+    /** 0 = worked out from the goal. */
+    public void setGapMinutes(int minutes) {
+        if (minutes < 0) throw new IllegalArgumentException(minutes + " min");
+        gapMinutes = minutes;
+    }
+
+    public int startHour() {
+        return startHour;
+    }
+
+    public int endHour() {
+        return endHour;
+    }
+
+    public void setHours(int start, int end) {
+        if (start < 0 || end > 24 || start >= end) throw new IllegalArgumentException(start + " to " + end);
+        startHour = start;
+        endHour = end;
     }
 
     /** Chance in % that the user is near the bottle at this hour: 50 with no answers, then moving to the real share. */
@@ -76,6 +117,10 @@ public final class WaterLog {
     }
 
     public void answer(Answer a, long now, long day, int hour) {
+        if (a == Answer.LATER) {
+            laterUntil = now + LATER_MS;
+            return;
+        }
         boolean isNear = a != Answer.NOT_NEAR;
         asked[hour]++;
         if (isNear) near[hour]++;
@@ -183,6 +228,10 @@ public final class WaterLog {
         StringBuilder sb = new StringBuilder();
         line(sb, "enabled", enabled ? 1 : 0);
         line(sb, "goal", goalMl);
+        sb.append("style ").append(style.name()).append('\n');
+        line(sb, "vibrate", vibrate ? 1 : 0);
+        line(sb, "gap", gapMinutes);
+        sb.append("hours ").append(startHour).append(' ').append(endHour).append('\n');
         line(sb, "bottle", bottleMl);
         line(sb, "known", bottleKnown ? 1 : 0);
         line(sb, "sips", sips);
@@ -190,6 +239,7 @@ public final class WaterLog {
         for (int ml : perDrink) line(sb, "per", ml);
         line(sb, "last", lastDrinkAt);
         line(sb, "paused", pausedUntil);
+        line(sb, "later", laterUntil);
         line(sb, "pending", pendingDay);
         for (int h = 0; h < 24; h++) {
             if (asked[h] > 0) sb.append("hour ").append(h).append(' ').append(near[h]).append(' ')
@@ -216,6 +266,10 @@ public final class WaterLog {
                 switch (f[0]) {
                     case "enabled": w.enabled = f[1].equals("1"); break;
                     case "goal": w.goalMl = positive(f[1]); break;
+                    case "style": w.style = Style.valueOf(f[1]); break;
+                    case "vibrate": w.vibrate = f[1].equals("1"); break;
+                    case "gap": w.setGapMinutes(Integer.parseInt(f[1])); break;
+                    case "hours": w.setHours(Integer.parseInt(f[1]), Integer.parseInt(f[2])); break;
                     case "bottle": w.bottleMl = positive(f[1]); break;
                     case "known": w.bottleKnown = f[1].equals("1"); break;
                     case "sips": w.sips = Integer.parseInt(f[1]); break;
@@ -223,6 +277,7 @@ public final class WaterLog {
                     case "per": w.perDrink.add(positive(f[1])); break;
                     case "last": w.lastDrinkAt = Long.parseLong(f[1]); break;
                     case "paused": w.pausedUntil = Long.parseLong(f[1]); break;
+                    case "later": w.laterUntil = Long.parseLong(f[1]); break;
                     case "pending": w.pendingDay = Long.parseLong(f[1]); break;
                     case "hour": {
                         int h = Integer.parseInt(f[1]), n = Integer.parseInt(f[2]), a = Integer.parseInt(f[3]);

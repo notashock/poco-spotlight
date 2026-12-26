@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
@@ -24,6 +25,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.telecom.TelecomManager;
 import android.util.Log;
 import android.util.TypedValue;
@@ -41,39 +44,59 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 
 /**
- * The water reminder: a full-screen block that only an answer removes. It is checked when the phone is unlocked,
- * so it never wakes the phone. Main thread only. Needs the accessibility service, whose windows stay on top of
+ * The water reminder: a full-screen block that only an answer removes, or a notification (WaterNotice) if the user
+ * chose that. It is checked when the phone is unlocked, so it never wakes the phone. Main thread only. Needs the accessibility service, whose windows stay on top of
  * every app; calls, ringing alarms and the emergency dialer still come through (BlockRules).
  */
 public final class WaterGate {
 
-    private static final String PREFS = "spotlight_prefs", KEY = "water_log";
+    private static final String PREFS = "spotlight_prefs";
+    static final String KEY = "water_log";
     private static final String TAG = "Water";
     private static final long TICK_MS = 500L; // only while the block is up and the screen is on
 
     private static WaterGate active;
     private static Context service; // the accessibility service while it runs
+    private static Intent screen;   // opens the progress screen
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Runnable LATER = WaterGate::checkIfUnlocked;
 
     public static WaterLog load(Context ctx) {
-        return WaterLog.decode(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null));
+        return WaterLog.decode(prefs(ctx).getString(KEY, null));
+    }
+
+    static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public static void save(Context ctx, WaterLog w) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, w.encode()).apply();
+        prefs(ctx).edit().putString(KEY, w.encode()).apply();
+        if (!w.enabled || !w.pending() || w.style != WaterLog.Style.NOTIFY) WaterNotice.cancel(ctx);
     }
 
     public static boolean canSeeCalls(Context ctx) {
         return ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** Whether the block can appear at all. */
+    /** Whether the chosen way of asking is allowed: a block needs to see calls, so it never covers one. */
+    static boolean allowed(Context ctx, WaterLog w) {
+        return w.style == WaterLog.Style.NOTIFY ? WaterNotice.allowed(ctx) : canSeeCalls(ctx);
+    }
+
+    /** Whether it can ask at all. */
     static boolean running() {
         return service != null;
     }
 
     /** The accessibility service started, which also happens after a phone restart or a crash. */
-    public static void attach(Context accessibilityService) {
+    public static void attach(Context accessibilityService, Intent progressScreen) {
         service = accessibilityService;
+        screen = progressScreen;
+        checkIfUnlocked();
+    }
+
+    private static void checkIfUnlocked() {
+        if (service == null) return;
         KeyguardManager km = service.getSystemService(KeyguardManager.class);
         PowerManager pm = service.getSystemService(PowerManager.class);
         if (pm != null && pm.isInteractive() && km != null && !km.isKeyguardLocked()) check();
@@ -81,6 +104,7 @@ public final class WaterGate {
 
     public static void detach() {
         if (active != null) active.close();
+        MAIN.removeCallbacks(LATER);
         service = null;
     }
 
@@ -94,28 +118,51 @@ public final class WaterGate {
     /** The phone was just unlocked. */
     public static void check() {
         Context ctx = service;
-        if (ctx == null || active != null || !canSeeCalls(ctx)) return; // blind to calls: never risk covering one
+        if (ctx == null || active != null) return;
         WaterLog w = load(ctx);
-        if (!w.enabled || !w.due(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour())) return;
+        if (!w.enabled || !allowed(ctx, w) || !w.due(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour())) return;
         save(ctx, w); // the question is now pending: locking the phone doesn't clear it
+        if (w.style == WaterLog.Style.NOTIFY) {
+            if (WaterNotice.post(ctx, w, screen) && w.vibrate) vibrate(ctx);
+            return;
+        }
         active = new WaterGate(ctx, w);
         active.tick.run();
+    }
+
+    static void answer(Context ctx, WaterLog.Answer a) {
+        WaterLog w = load(ctx);
+        if (!w.pending()) return; // already answered in the app
+        w.answer(a, System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
+        save(ctx, w);
+        if (a != WaterLog.Answer.LATER) return;
+        // For a phone that stays in use. This clock stops while the phone sleeps; then the next unlock asks.
+        MAIN.removeCallbacks(LATER);
+        MAIN.postDelayed(LATER, WaterLog.LATER_MS);
+    }
+
+    private static void vibrate(Context ctx) {
+        Vibrator v = ctx.getSystemService(Vibrator.class);
+        if (v == null || !v.hasVibrator()) return;
+        // Marked as a notification, so Do Not Disturb applies and Android allows it from the background.
+        v.vibrate(VibrationEffect.createWaveform(new long[]{0, 200, 150, 200}, -1),
+                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
     }
 
     // ---------------------------------------------------------------- one block, from unlock to answer or screen off
 
     private final Context ctx;
     private final WindowManager wm;
-    private final Handler main = new Handler(Looper.getMainLooper());
     private final BlockRules rules = new BlockRules();
     private final View view;
     private boolean shown;
+    private boolean vibrate; // once, when the block first shows
 
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
             show(rules.visible(callOrAlarm(), SystemClock.elapsedRealtime()));
-            if (active == WaterGate.this) main.postDelayed(this, TICK_MS);
+            if (active == WaterGate.this) MAIN.postDelayed(this, TICK_MS);
         }
     };
 
@@ -129,22 +176,21 @@ public final class WaterGate {
     private WaterGate(Context ctx, WaterLog w) {
         this.ctx = ctx;
         wm = ctx.getSystemService(WindowManager.class);
+        vibrate = w.vibrate;
         view = blockView(ctx, w, this::answer, v -> openEmergencyDialer());
         ctx.registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
 
     private void answer(WaterLog.Answer a) {
         if (active != this) return;
-        WaterLog w = load(ctx);
-        w.answer(a, System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
-        save(ctx, w);
+        answer(ctx, a);
         close();
     }
 
     private void close() {
         if (active != this) return;
         active = null;
-        main.removeCallbacks(tick);
+        MAIN.removeCallbacks(tick);
         show(false);
         ctx.unregisterReceiver(screenOff);
     }
@@ -155,6 +201,8 @@ public final class WaterGate {
             if (on) wm.addView(view, params());
             else wm.removeViewImmediate(view);
             shown = on;
+            if (on && vibrate) vibrate(ctx);
+            if (on) vibrate = false;
         } catch (RuntimeException e) {
             Log.e(TAG, on ? "block could not be shown" : "block could not be removed", e);
         }
@@ -216,6 +264,16 @@ public final class WaterGate {
         void answer(WaterLog.Answer a);
     }
 
+    static String title(WaterLog w) {
+        return w.needsRefill() ? "Refill your bottle" : "Time to drink";
+    }
+
+    static String status(WaterLog w) {
+        return WaterLog.amount(w.ml(LocalDate.now().toEpochDay())) + " of " + WaterLog.amount(w.goalMl) + " today.\n"
+                + (w.needsRefill() ? "The bottle should be empty by now."
+                : "About " + WaterLog.amount(w.leftMl()) + " left in the bottle.");
+    }
+
     static View blockView(Context ctx, WaterLog w, OnAnswer onAnswer, View.OnClickListener emergency) {
         int bg = ctx.getColor(R.color.sp_bg), text = ctx.getColor(R.color.sp_text);
         int text2 = ctx.getColor(R.color.sp_text_secondary), water = ctx.getColor(R.color.wb_c2);
@@ -241,12 +299,10 @@ public final class WaterGate {
         icon.setImageTintList(ColorStateList.valueOf(water));
         col.addView(icon, new LinearLayout.LayoutParams(dp(ctx, 72), dp(ctx, 72)));
 
-        TextView title = label(ctx, empty ? "Refill your bottle" : "Time to drink", 30, text, true);
+        TextView title = label(ctx, title(w), 30, text, true);
         title.setPadding(0, dp(ctx, 20), 0, dp(ctx, 8));
         col.addView(title);
-        String today = WaterLog.amount(w.ml(LocalDate.now().toEpochDay())) + " of " + WaterLog.amount(w.goalMl) + " today.";
-        col.addView(label(ctx, today + (empty ? "\nThe bottle should be empty by now."
-                : "\nAbout " + WaterLog.amount(w.leftMl()) + " left in the bottle."), 16, text2, false));
+        col.addView(label(ctx, status(w), 16, text2, false));
 
         TextView drank = action(ctx, "I drank", empty ? track : water, empty ? text : onAccent);
         drank.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.DRANK));
@@ -259,6 +315,13 @@ public final class WaterGate {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = dp(ctx, i == 0 ? 40 : 12);
             col.addView(order[i], lp);
+        }
+        if (w.style == WaterLog.Style.LATER) {
+            TextView later = action(ctx, "Remind me in 10 minutes", track, text);
+            later.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.LATER));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(ctx, 12);
+            col.addView(later, lp);
         }
 
         TextView call = label(ctx, "Emergency call", 15, text2, true);
