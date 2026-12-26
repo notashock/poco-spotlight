@@ -4,7 +4,7 @@
     android:id="@+id/cmp_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_away_widget"
+    android:background="@drawable/bg_widget_solid"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:padding="8dp">
@@ -51,7 +51,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="6h 54m"
-            android:textColor="@color/away_text"
+            android:textColor="@color/widget_text"
             android:textSize="18sp" />
 
         <TextView
@@ -63,7 +63,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="42m more than usual"
-            android:textColor="@color/away_text_soft"
+            android:textColor="@color/widget_text_soft"
             android:textSize="11sp" />
     </LinearLayout>
 </LinearLayout>

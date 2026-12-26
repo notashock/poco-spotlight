@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours in light mode, from the device palette (Android 12 and later) -->
+<resources>
+    <color name="widget_card">@android:color/system_accent2_50</color>
+    <color name="widget_track">@android:color/system_accent2_200</color>
+    <color name="widget_picked">#14000000</color>
+    <color name="widget_accent">@android:color/system_accent1_600</color>
+    <color name="widget_text">@android:color/system_neutral1_900</color>
+    <color name="widget_text_soft">@android:color/system_neutral2_700</color>
+</resources>

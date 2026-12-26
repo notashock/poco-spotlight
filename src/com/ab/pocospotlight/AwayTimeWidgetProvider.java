@@ -77,6 +77,7 @@ public class AwayTimeWidgetProvider extends AppWidgetProvider {
     /** day is null without Usage access. */
     static RemoteViews build(Context ctx, AwayTime.Day day, boolean wide) {
         RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_away_time);
+        WidgetBackground.apply(ctx, views, R.id.away_root);
         views.setTextViewText(R.id.away_label, day == null ? "Allow Usage access" : "Away");
         views.setTextViewText(R.id.away_total, day == null ? "–" : WellbeingStats.formatDuration(day.awayMs));
         views.setProgressBar(R.id.away_bar, 1000, day == null ? 0 : Math.round(1000 * day.awayShare()), false);

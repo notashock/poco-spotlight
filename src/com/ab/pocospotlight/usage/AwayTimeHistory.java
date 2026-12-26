@@ -55,6 +55,16 @@ public final class AwayTimeHistory {
         public AwayTime.Day today;
         public long epochDay;
         public AwayUsual usual;
+
+        /** Time away on that day; -1 when unknown, and for a new day until counting starts at 6 AM. */
+        public long awayMs(long day) {
+            return day == epochDay ? today.awayMs : usual.totalMs(day);
+        }
+
+        /** The usual to hold that day against: by this time of day for today, else for a whole day. -1 = none yet. */
+        public long usualMs(long day, long now) {
+            return usual.averageMs(day == epochDay ? today.nowShare(now) : 1f);
+        }
     }
 
     /** Reads only today's events, except the first time each day, when the days finished since are added. */

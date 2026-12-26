@@ -35,7 +35,7 @@ import java.util.List;
 /**
  * Clock with a layout for each size class: time and date in one short row, the pill in one wide row, a dial
  * from two rows up, and dial plus digits when that is wide too. Tapping the dial changes its shape; tapping
- * elsewhere opens search. While music plays the greeting and mic give way to the track and its controls.
+ * elsewhere opens search. While music plays the pill's greeting and mic give way to the track and its controls.
  * MediaListenerService calls refresh() when playback changes; needs Notification access to see sessions.
  */
 public class ClockWidgetProvider extends AppWidgetProvider {
@@ -52,8 +52,8 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     private static final int FULL_PILL_MIN_DP = 380;
     /** Below this width (dp) one short row has no room for full-size digits next to a button. */
     private static final int SMALL_ROW_MIN_DP = 140;
-    /** Below this height (dp) the dial-and-digits layout drops the greeting. */
-    private static final int FULL_HEIGHT_MIN_DP = 140;
+    /** From this size (dp), about 5x2, the dial-and-digits layout has room for large text. */
+    private static final int ROOMY_MIN_WIDTH_DP = 330, ROOMY_MIN_HEIGHT_DP = 150;
     private static final int KEY_PREV = 1, KEY_TOGGLE = 2, KEY_NEXT = 3;
     // shortcut: a paused player stays on the widget until the next refresh after this; add an alarm if it lingers.
     private static final long PAUSED_KEEP_MS = 10 * 60_000L;
@@ -113,6 +113,12 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                 .putInt("shape_" + id, (shape(ctx, id) + 1) % DIALS.length).apply();
     }
 
+    /** Rebuilds every clock widget even when its text is the same. */
+    static void redraw(Context ctx) {
+        sLastKey = null;
+        refresh(ctx);
+    }
+
     /** Rebuilds every clock widget; skipped when nothing visible changed. */
     public static void refresh(Context ctx) {
         AppWidgetManager awm = AppWidgetManager.getInstance(ctx);
@@ -155,7 +161,8 @@ public class ClockWidgetProvider extends AppWidgetProvider {
                              String title, String artist, PendingIntent player) {
         WidgetSize size = WidgetSize.of(options, WidgetSize.WIDE);
         int[] dp = WidgetSize.dp(options);
-        boolean low = size == WidgetSize.WIDE_TALL && dp[1] < FULL_HEIGHT_MIN_DP;
+        boolean low = size == WidgetSize.WIDE_TALL && dp[1] < WidgetSize.FULL_HEIGHT_MIN_DP;
+        boolean roomy = size == WidgetSize.WIDE_TALL && dp[0] >= ROOMY_MIN_WIDTH_DP && dp[1] >= ROOMY_MIN_HEIGHT_DP;
         int layout;
         switch (size) {
             case SMALL: layout = R.layout.widget_clock_small; break;
@@ -164,6 +171,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             default: layout = R.layout.widget_clock;
         }
         RemoteViews views = new RemoteViews(ctx.getPackageName(), layout);
+        WidgetBackground.apply(ctx, views, R.id.widget_root);
         views.setTextViewText(R.id.clock_greeting, greeting);
         views.setOnClickPendingIntent(R.id.widget_root, searchIntent(ctx, false, 0));
         views.setOnClickPendingIntent(R.id.widget_btn_mic, searchIntent(ctx, true, 1));
@@ -172,14 +180,20 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         boolean narrowPill = size == WidgetSize.WIDE && dp[0] > 0 && dp[0] < ALL_CONTROLS_MIN_DP;
         boolean tightPill = narrowPill || (show && size == WidgetSize.WIDE && dp[0] > 0 && dp[0] < FULL_PILL_MIN_DP);
         // Set every time: the launcher reuses the old views, with whatever size they had.
-        int digits = size == WidgetSize.WIDE_TALL ? (low ? 32 : 44)
+        int digits = size == WidgetSize.WIDE_TALL ? (roomy ? 50 : dp[0] < ALL_CONTROLS_MIN_DP || (low && show) ? 28 : low ? 38 : 44)
                 : size == WidgetSize.WIDE ? (tightPill ? 30 : 38)
                 : show && dp[0] < SMALL_ROW_MIN_DP ? 18 : 24;
         views.setTextViewTextSize(R.id.clock_time, TypedValue.COMPLEX_UNIT_SP, digits);
+        if (size == WidgetSize.WIDE_TALL) {
+            views.setTextViewTextSize(R.id.clock_date, TypedValue.COMPLEX_UNIT_SP, roomy ? 16 : 13);
+            views.setTextViewTextSize(R.id.clock_greeting, TypedValue.COMPLEX_UNIT_SP, roomy ? 17 : 14);
+            views.setViewVisibility(R.id.clock_date, show && !roomy ? View.GONE : View.VISIBLE); // the track takes its place
+            views.setTextViewTextSize(R.id.clock_media_title, TypedValue.COMPLEX_UNIT_SP, roomy ? 14 : 12);
+        }
         views.setViewVisibility(R.id.clock_ampm, tightPill ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.clock_search_hint, narrowPill ? View.GONE : View.VISIBLE);
-        views.setViewVisibility(R.id.clock_info, show || low ? View.GONE : View.VISIBLE);
-        views.setViewVisibility(R.id.widget_btn_mic, show || narrowPill ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.clock_info, show ? View.GONE : View.VISIBLE);
+        views.setViewVisibility(R.id.widget_btn_mic, narrowPill || (show && size != WidgetSize.WIDE_TALL) ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.clock_media, show ? View.VISIBLE : View.GONE);
         views.setViewVisibility(R.id.clock_media_title, show ? View.VISIBLE : View.GONE);
         if (show) {
@@ -303,7 +317,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         return PendingIntent.getActivity(ctx, 20, launch, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private static PendingIntent searchIntent(Context ctx, boolean mic, int requestCode) {
+    static PendingIntent searchIntent(Context ctx, boolean mic, int requestCode) {
         Intent i = new Intent(ctx, SpotlightActivity.class);
         i.setAction(mic ? "com.ab.pocospotlight.OPEN_VOICE" : "com.ab.pocospotlight.OPEN_SEARCH");
         i.putExtra(SpotlightActivity.EXTRA_START_MIC, mic);

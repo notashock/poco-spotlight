@@ -86,6 +86,8 @@ public class WellbeingActivity extends Activity {
     private final Map<String, AppRow> rows = new HashMap<>();
 
     private WellbeingStats.Day[] days;
+    private AwayTimeHistory.Comparison away; // null when it could not be read
+    private long lastDay; // the date of the last chip, as LocalDate.toEpochDay
     private int selected = DAYS - 1;
     private boolean sortByOpens;
     private boolean showAll;
@@ -115,6 +117,9 @@ public class WellbeingActivity extends Activity {
     private RingView ring;
     private LinearLayout legend;
     private TextView averageValue, averageSub;
+    private View awayCard;
+    private TextView awayValue, awaySub;
+    private BarsView awayWeek;
     private TextView unlocksValue, opensValue, longestValue;
     private long shownAverage, shownUnlocks, shownOpens, shownLongest;
     private HabitRow nightRow, quickRow, perUnlockRow, firstUseRow;
@@ -201,6 +206,13 @@ public class WellbeingActivity extends Activity {
                 DebugLog.e("wellbeing", "load failed", t);
                 return;
             }
+            AwayTimeHistory.Comparison a = null;
+            try {
+                a = AwayTimeHistory.compare(app);
+            } catch (RuntimeException e) {
+                DebugLog.e("wellbeing", "away time load failed", e); // the rest of the dashboard still shows
+            }
+            final AwayTimeHistory.Comparison awayNow = a;
             Map<String, String> l = new HashMap<>();
             Map<String, Drawable> ic = new HashMap<>();
             PackageManager pm = app.getPackageManager();
@@ -221,6 +233,7 @@ public class WellbeingActivity extends Activity {
                 labels.putAll(l);
                 icons.putAll(ic);
                 days = d;
+                away = awayNow;
                 bind(0);
             });
         });
@@ -332,6 +345,7 @@ public class WellbeingActivity extends Activity {
         shownUnlocks = day.unlocks;
         shownOpens = day.opens;
         shownLongest = day.longestMs;
+        bindAway();
         bindHabits();
 
         float[] hv = new float[24];
@@ -356,6 +370,24 @@ public class WellbeingActivity extends Activity {
         int pct = Math.round((day.totalMs - avg) * 100f / avg);
         if (Math.abs(pct) < 3) return "About your usual";
         return Math.abs(pct) + (pct > 0 ? "% above" : "% below") + " your average";
+    }
+
+    /** Time away on the selected day against the usual, as on the "Away vs usual" widget. */
+    private void bindAway() {
+        awayCard.setVisibility(away == null ? View.GONE : View.VISIBLE);
+        if (away == null) return;
+        long day = lastDay - (DAYS - 1 - selected), now = System.currentTimeMillis();
+        long ms = away.awayMs(day), usual = away.usualMs(day, now);
+        awayValue.setText(ms < 0 ? "–" : WellbeingStats.formatDuration(ms));
+        awaySub.setText(ms < 0 ? (day > away.epochDay ? "Counting starts at 6 AM" : "Not known for this day")
+                : usual < 0 ? "Learning your usual"
+                : capitalize(AwayUsual.compare(ms, usual)) + (day == away.epochDay ? " by now" : ""));
+        float[] v = new float[DAYS];
+        for (int i = 0; i < DAYS; i++) v[i] = Math.max(0, away.awayMs(lastDay - (DAYS - 1 - i)));
+        awayWeek.full = away.today.end - away.today.start;
+        awayWeek.setSelected(selected);
+        awayWeek.setAverage(away.usual.averageMs(1f), "");
+        awayWeek.setValues(v, true);
     }
 
     private void bindHabits() {
@@ -481,6 +513,7 @@ public class WellbeingActivity extends Activity {
         chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         LocalDate today = LocalDate.now();
+        lastDay = today.toEpochDay();
         DateTimeFormatter wd = DateTimeFormatter.ofPattern("EEE", Locale.getDefault());
         for (int i = 0; i < DAYS; i++) {
             LocalDate d = today.minusDays(DAYS - 1 - i);
@@ -531,6 +564,8 @@ public class WellbeingActivity extends Activity {
         dashboard.addView(hero, cardLp());
 
         dashboard.addView(buildAverageCard(), cardLp());
+        awayCard = buildAwayCard(today);
+        dashboard.addView(awayCard, cardLp());
 
         // Stat tiles.
         LinearLayout tiles = new LinearLayout(this);
@@ -753,7 +788,7 @@ public class WellbeingActivity extends Activity {
         tab = t;
         styleTabs();
         titleView.setText(t == TAB_USAGE ? "Digital Wellbeing" : t == TAB_WATER ? "Water" : "App info");
-        subtitle.setText(t == TAB_INFO ? "Version, prediction model, health and logs"
+        subtitle.setText(t == TAB_INFO ? "Version, widgets, prediction model, health and logs"
                 : dayTitle(t == TAB_USAGE ? selected : DAYS - 1));
         out.animate().cancel();
         in.animate().cancel();
@@ -946,6 +981,7 @@ public class WellbeingActivity extends Activity {
 
         infoPane.addView(versionCard(in), cardLp());
         infoPane.addView(updateCard(in), cardLp());
+        infoPane.addView(widgetCard(), cardLp());
 
         LinearLayout tiles = new LinearLayout(this);
         String[][] t = {{"Apps indexed", in.apps}, {"Contacts", in.contacts}, {"Files", in.files}};
@@ -1099,6 +1135,52 @@ public class WellbeingActivity extends Activity {
             loadInfo();
         }));
         return c;
+    }
+
+    /** The background of every home-screen widget. */
+    private View widgetCard() {
+        LinearLayout c = card();
+        c.addView(cardTitle("Widgets"));
+        TextView note = text(13, cText2, false);
+        note.setText("Background of all Spotlight widgets");
+        note.setPadding(0, dp(2), 0, dp(12));
+        c.addView(note);
+        LinearLayout seg = new LinearLayout(this);
+        seg.setPadding(dp(4), dp(4), dp(4), dp(4));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(cTrack);
+        bg.setCornerRadius(dp(22));
+        seg.setBackground(bg);
+        TextView solid = text(14, cText, true), clear = text(14, cText, true);
+        solid.setText("Solid");
+        clear.setText("See-through");
+        for (TextView t : new TextView[]{solid, clear}) {
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(9), 0, dp(9));
+            t.setOnClickListener(v -> {
+                WidgetBackground.setSolid(this, t == solid);
+                styleWidgetChoice(solid, clear);
+            });
+            seg.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        styleWidgetChoice(solid, clear);
+        c.addView(seg);
+        return c;
+    }
+
+    private void styleWidgetChoice(TextView solid, TextView clear) {
+        boolean isSolid = WidgetBackground.isSolid(this);
+        styleChoice(solid, isSolid);
+        styleChoice(clear, !isSolid);
+    }
+
+    private void styleChoice(TextView t, boolean on) {
+        GradientDrawable pill = new GradientDrawable();
+        pill.setColor(cCard);
+        pill.setCornerRadius(dp(18));
+        t.setBackground(on ? pill : null);
+        t.setTextColor(on ? cText : cText2);
+        t.setSelected(on); // read out by TalkBack
     }
 
     /** Network work gets its own thread: SearchIndex.IO also serves search. */
@@ -1361,6 +1443,42 @@ public class WellbeingActivity extends Activity {
         averageValue.setSingleLine(true);
         averageValue.setPadding(dp(12), 0, 0, 0);
         c.addView(averageValue);
+        return c;
+    }
+
+    private View buildAwayCard(LocalDate today) {
+        LinearLayout c = card();
+        c.setPadding(dp(14), dp(16), dp(18), dp(16));
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+        badgeLp.rightMargin = dp(14);
+        head.addView(badge(R.drawable.ic_away), badgeLp);
+        LinearLayout labels = new LinearLayout(this);
+        labels.setOrientation(LinearLayout.VERTICAL);
+        TextView l = text(15, cText, true);
+        l.setText("Away from phone");
+        labels.addView(l);
+        awaySub = text(12, cText2, false);
+        labels.addView(awaySub);
+        head.addView(labels, new LinearLayout.LayoutParams(0, -2, 1f));
+        awayValue = text(22, cText, true);
+        awayValue.setSingleLine(true);
+        awayValue.setPadding(dp(12), 0, 0, 0);
+        head.addView(awayValue);
+        c.addView(head);
+        awayWeek = new BarsView(look);
+        awayWeek.labels = new String[DAYS];
+        DateTimeFormatter one = DateTimeFormatter.ofPattern("EEEEE", Locale.getDefault());
+        for (int i = 0; i < DAYS; i++) awayWeek.labels[i] = today.minusDays(DAYS - 1 - i).format(one);
+        awayWeek.tapSelects = true;
+        awayWeek.tip = i -> {
+            long ms = away == null ? -1 : away.awayMs(lastDay - (DAYS - 1 - i));
+            return ms < 0 ? "Not known" : WellbeingStats.formatDuration(ms);
+        };
+        awayWeek.listener = this::selectDay;
+        c.addView(awayWeek, new LinearLayout.LayoutParams(-1, dp(130)));
+        c.addView(small("Screen off until you use the phone again, from 6 AM to midnight. Dashed: your usual whole day."));
         return c;
     }
 

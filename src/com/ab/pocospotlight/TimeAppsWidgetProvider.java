@@ -14,10 +14,12 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
 
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashSet;
@@ -54,7 +56,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         refresh(ctx);
     }
 
-    /** Background thread. Draws the rows again when this app is in them; pkg null = every icon may have changed. */
+    /** Background thread. Draws the rows again when this app is in them; pkg null = redraw whatever it shows. */
     static synchronized void iconsChanged(Context ctx, String pkg) {
         if (pkg != null && !sShown.contains(pkg)) return;
         sLastPushed = null; // same apps, new pictures
@@ -78,16 +80,16 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         if (key.equals(sLastPushed)) return;
 
         PackageManager pm = ctx.getPackageManager();
-        // 36dp: what an icon gets in two rows; 10 bitmaps of 48dp would near the 1 MB binder limit.
-        int size = Math.round(36 * ctx.getResources().getDisplayMetrics().density);
-        List<Bitmap> icons = new ArrayList<>();
+        // 56dp: what an icon gets at 5x2. Sent as PNG, because ten bitmaps would pass the 1 MB binder limit.
+        int size = Math.round(56 * ctx.getResources().getDisplayMetrics().density);
+        List<Icon> icons = new ArrayList<>();
         List<PendingIntent> taps = new ArrayList<>();
         for (int i = 0; i < apps.size(); i++) {
             Intent launch = pm.getLaunchIntentForPackage(apps.get(i));
-            Bitmap icon = null;
+            Icon icon = null;
             if (launch != null) {
                 try {
-                    icon = toBitmap(IconCache.load(pm, apps.get(i), launch.getComponent()), size);
+                    icon = toIcon(IconCache.load(pm, apps.get(i), launch.getComponent()), size);
                 } catch (Exception ignored) {
                 }
             }
@@ -115,15 +117,16 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         }
     }
 
-    private static RemoteViews build(Context ctx, List<Bitmap> icons, List<PendingIntent> taps, boolean twoRows) {
+    private static RemoteViews build(Context ctx, List<Icon> icons, List<PendingIntent> taps, boolean twoRows) {
         RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_time_apps);
+        WidgetBackground.apply(ctx, views, R.id.tod_root);
         int shown = twoRows ? SLOTS.length : PER_ROW;
         for (int i = 0; i < SLOTS.length; i++) {
             if (i >= shown || i >= icons.size()) {
                 views.setViewVisibility(SLOTS[i], View.INVISIBLE);
                 continue;
             }
-            views.setImageViewBitmap(SLOTS[i], icons.get(i));
+            views.setImageViewIcon(SLOTS[i], icons.get(i));
             views.setViewVisibility(SLOTS[i], View.VISIBLE);
             views.setOnClickPendingIntent(SLOTS[i], taps.get(i));
         }
@@ -160,11 +163,13 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
         return out;
     }
 
-    private static Bitmap toBitmap(Drawable d, int size) {
+    private static Icon toIcon(Drawable d, int size) {
         Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         d.setBounds(0, 0, size, size);
         d.draw(c);
-        return b;
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        b.compress(Bitmap.CompressFormat.PNG, 100, png);
+        return Icon.createWithData(png.toByteArray(), 0, png.size());
     }
 }

@@ -4,7 +4,7 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_widget_pill"
+    android:background="@drawable/bg_widget_solid"
     android:gravity="center"
     android:orientation="horizontal"
     android:paddingStart="12dp"
@@ -28,7 +28,7 @@
             android:format24Hour="HH:mm"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="#F5EDE4"
+            android:textColor="@color/widget_text"
             android:textSize="24sp" />
 
         <TextClock
@@ -41,7 +41,7 @@
             android:format24Hour="EEE, d MMM"
             android:includeFontPadding="false"
             android:maxLines="1"
-            android:textColor="#CBBBA8"
+            android:textColor="@color/widget_text_soft"
             android:textSize="11sp" />
 
         <TextView
@@ -54,7 +54,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text=""
-            android:textColor="#CBBBA8"
+            android:textColor="@color/widget_text_soft"
             android:textSize="11sp" />
     </LinearLayout>
 
@@ -71,6 +71,6 @@
             android:contentDescription="Play or pause"
             android:padding="4dp"
             android:src="@drawable/ic_media_pause"
-            android:tint="#F5EDE4" />
+            android:tint="@color/widget_text" />
     </LinearLayout>
 </LinearLayout>

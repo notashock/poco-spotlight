@@ -9,7 +9,7 @@
     android:previewImage="@drawable/preview_spotlight_widget"
     android:previewLayout="@layout/widget_spotlight"
     android:resizeMode="horizontal|vertical"
-    android:targetCellHeight="1"
+    android:targetCellHeight="2"
     android:targetCellWidth="5"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />

@@ -11,6 +11,6 @@
         android:thicknessRatio="13"
         android:useLevel="true">
         <size android:width="200dp" android:height="200dp" />
-        <solid android:color="@color/away_fill" />
+        <solid android:color="@color/widget_accent" />
     </shape>
 </rotate>
