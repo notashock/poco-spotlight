@@ -4,7 +4,7 @@
     android:id="@+id/cmp_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_away_widget"
+    android:background="@drawable/bg_widget_solid"
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:padding="12dp">
@@ -36,7 +36,7 @@
             android:src="@drawable/away_ring_mark" />
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
@@ -44,9 +44,9 @@
 
             <TextView
                 android:id="@+id/cmp_center"
-                android:layout_width="56dp"
-                android:layout_height="26dp"
-                android:autoSizeMaxTextSize="20sp"
+                android:layout_width="match_parent"
+                android:layout_height="30dp"
+                android:autoSizeMaxTextSize="24sp"
                 android:autoSizeMinTextSize="10sp"
                 android:autoSizeTextType="uniform"
                 android:fontFamily="serif"
@@ -54,7 +54,7 @@
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="+42m"
-                android:textColor="@color/away_text" />
+                android:textColor="@color/widget_text" />
 
             <TextView
                 android:id="@+id/cmp_center_label"
@@ -63,7 +63,7 @@
                 android:includeFontPadding="false"
                 android:maxLines="1"
                 android:text="vs usual"
-                android:textColor="@color/away_text_soft"
+                android:textColor="@color/widget_text_soft"
                 android:textSize="10sp" />
         </LinearLayout>
     </FrameLayout>
@@ -78,8 +78,8 @@
         <TextView
             android:id="@+id/cmp_total"
             android:layout_width="match_parent"
-            android:layout_height="28dp"
-            android:autoSizeMaxTextSize="22sp"
+            android:layout_height="34dp"
+            android:autoSizeMaxTextSize="28sp"
             android:autoSizeMinTextSize="12sp"
             android:autoSizeTextType="uniform"
             android:gravity="start|center_vertical"
@@ -87,7 +87,7 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="6h 54m"
-            android:textColor="@color/away_text" />
+            android:textColor="@color/widget_text" />
 
         <TextView
             android:id="@+id/cmp_verdict"
@@ -98,8 +98,8 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="42m more than usual"
-            android:textColor="@color/away_text_soft"
-            android:textSize="12sp" />
+            android:textColor="@color/widget_text_soft"
+            android:textSize="13sp" />
 
         <LinearLayout
             android:id="@+id/cmp_week"
@@ -122,7 +122,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_0"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -137,7 +137,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="M"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -153,7 +153,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_1"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -168,7 +168,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="T"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -184,7 +184,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_2"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -199,7 +199,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="W"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -215,7 +215,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_3"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -230,7 +230,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="T"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -246,7 +246,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_4"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -261,7 +261,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="F"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -277,7 +277,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_5"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -292,7 +292,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="S"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
 
@@ -308,7 +308,7 @@
 
                 <ImageView
                     android:id="@+id/cmp_bar_6"
-                    android:layout_width="8dp"
+                    android:layout_width="10dp"
                     android:layout_height="0dp"
                     android:layout_weight="1"
                     android:background="@drawable/away_day_track"
@@ -323,7 +323,7 @@
                     android:layout_marginTop="2dp"
                     android:includeFontPadding="false"
                     android:text="S"
-                    android:textColor="@color/away_text_soft"
+                    android:textColor="@color/widget_text_soft"
                     android:textSize="10sp" />
             </LinearLayout>
         </LinearLayout>

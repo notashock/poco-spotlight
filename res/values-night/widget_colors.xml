@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours in dark mode before Android 12 -->
+<resources>
+    <color name="widget_card">#2B1D15</color>
+    <color name="widget_track">#4F3E33</color>
+    <color name="widget_picked">#1FFFFFFF</color>
+    <color name="widget_accent">#E5A96D</color>
+    <color name="widget_text">#F5EDE4</color>
+    <color name="widget_text_soft">#CBBBA8</color>
+</resources>

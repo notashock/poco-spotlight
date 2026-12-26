@@ -14,7 +14,7 @@
         android:layout_height="18dp"
         android:contentDescription="@null"
         android:src="@drawable/ic_search"
-        android:tint="#E8DDD3" />
+        android:tint="@color/widget_text" />
 
     <TextView
         android:layout_width="0dp"
@@ -24,7 +24,7 @@
         android:fontFamily="sans-serif-medium"
         android:includeFontPadding="false"
         android:text="Search"
-        android:textColor="#D9E8DDD3"
+        android:textColor="@color/widget_text"
         android:textSize="15sp" />
 
     <TextView
@@ -33,6 +33,6 @@
         android:fontFamily="sans-serif"
         android:includeFontPadding="false"
         android:text="Apps · Contacts · Web"
-        android:textColor="#CBBBA8"
+        android:textColor="@color/widget_text_soft"
         android:textSize="11sp" />
 </LinearLayout>

@@ -28,7 +28,7 @@
             android:format24Hour="HH:mm"
             android:includeFontPadding="false"
             android:letterSpacing="-0.03"
-            android:textColor="#F5EDE4"
+            android:textColor="@color/widget_text"
             android:textSize="38sp"
             android:textStyle="bold" />
 
@@ -44,7 +44,7 @@
             android:includeFontPadding="false"
             android:letterSpacing="0.06"
             android:textAllCaps="true"
-            android:textColor="#CBBBA8"
+            android:textColor="@color/widget_text_soft"
             android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -70,7 +70,7 @@
             android:maxLines="1"
             android:text="GOOD EVENING"
             android:textAllCaps="true"
-            android:textColor="#F5EDE4"
+            android:textColor="@color/widget_text"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -92,7 +92,7 @@
                 android:includeFontPadding="false"
                 android:letterSpacing="0.04"
                 android:textAllCaps="true"
-                android:textColor="#CBBBA8"
+                android:textColor="@color/widget_text_soft"
                 android:textSize="11sp" />
 
             <TextView
@@ -103,7 +103,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:includeFontPadding="false"
                 android:text="· Search"
-                android:textColor="#9CE8DDD3"
+                android:textColor="@color/widget_text_soft"
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
@@ -134,7 +134,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:textColor="#F5EDE4"
+                android:textColor="@color/widget_text"
                 android:textSize="13sp" />
 
             <TextView
@@ -146,7 +146,7 @@
                 android:fontFamily="sans-serif-medium"
                 android:includeFontPadding="false"
                 android:maxLines="1"
-                android:textColor="#CBBBA8"
+                android:textColor="@color/widget_text_soft"
                 android:textSize="11sp" />
         </LinearLayout>
 
@@ -157,7 +157,7 @@
             android:contentDescription="Previous track"
             android:padding="7dp"
             android:src="@drawable/ic_media_prev"
-            android:tint="#F5EDE4" />
+            android:tint="@color/widget_text" />
         <ImageView
             android:id="@+id/clock_media_play"
             android:layout_width="48dp"
@@ -165,7 +165,7 @@
             android:contentDescription="Play or pause"
             android:padding="8dp"
             android:src="@drawable/ic_media_pause"
-            android:tint="#F5EDE4" />
+            android:tint="@color/widget_text" />
         <ImageView
             android:id="@+id/clock_media_next"
             android:layout_width="40dp"
@@ -173,7 +173,7 @@
             android:contentDescription="Next track"
             android:padding="7dp"
             android:src="@drawable/ic_media_next"
-            android:tint="#F5EDE4" />
+            android:tint="@color/widget_text" />
     </LinearLayout>
 
     <!-- Mic Button: Tapping launches Spotlight directly in Voice Search -->
@@ -185,5 +185,5 @@
         android:contentDescription="Voice search"
         android:padding="6dp"
         android:src="@drawable/ic_mic"
-        android:tint="#F5EDE4" />
+        android:tint="@color/widget_text" />
 </LinearLayout>

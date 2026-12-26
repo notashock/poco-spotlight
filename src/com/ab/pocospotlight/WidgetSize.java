@@ -12,6 +12,9 @@ enum WidgetSize {
 
     static final int WIDE_MIN_DP = 230, TALL_MIN_DP = 100;
 
+    /** Below this height (dp) a WIDE_TALL widget has to leave something out; 5x2 is about this tall on some phones. */
+    static final int FULL_HEIGHT_MIN_DP = 140;
+
     static WidgetSize of(Bundle options, WidgetSize unknown) {
         int[] dp = dp(options);
         return dp[0] == 0 || dp[1] == 0 ? unknown : of(dp[0], dp[1]);

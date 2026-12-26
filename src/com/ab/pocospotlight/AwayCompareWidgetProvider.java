@@ -128,14 +128,17 @@ public class AwayCompareWidgetProvider extends AppWidgetProvider {
         boolean tiny = dp[0] > 0 && Math.min(dp[0], dp[1] >= WidgetSize.TALL_MIN_DP ? dp[1] : dp[0]) < TINY_BELOW_DP;
         RemoteViews v = new RemoteViews(ctx.getPackageName(), size == WidgetSize.WIDE_TALL ? R.layout.widget_away_compare
                 : size == WidgetSize.SQUARE ? R.layout.widget_away_compare_square : R.layout.widget_away_compare_row);
-        WidgetBackground.away(ctx, v, R.id.cmp_root);
+        WidgetBackground.apply(ctx, v, R.id.cmp_root);
         Intent week = new Intent(ctx, AwayTimeActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         v.setOnClickPendingIntent(R.id.cmp_root, PendingIntent.getActivity(ctx, 41, week,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
-        // The smallest sizes have room for one thing: the ring in a square, the words in a row.
+        // The smallest sizes have room for one thing: the ring in a square, the words in a row. A low wide one
+        // leaves the words out, because the ring already says them, so the day bars stay readable.
         // Everything is set every time, because the launcher reuses the old views.
-        v.setViewVisibility(R.id.cmp_verdict, size == WidgetSize.SQUARE && tiny && c != null ? View.GONE : View.VISIBLE);
+        boolean low = size == WidgetSize.WIDE_TALL && dp[1] > 0 && dp[1] < WidgetSize.FULL_HEIGHT_MIN_DP;
+        v.setViewVisibility(R.id.cmp_verdict, c != null && (low || size == WidgetSize.SQUARE && tiny) ? View.GONE : View.VISIBLE);
+        if (size == WidgetSize.WIDE_TALL) keepInsideRing(ctx, v, dp);
         v.setViewVisibility(R.id.cmp_ring_box, size == WidgetSize.SMALL && tiny ? View.GONE : View.VISIBLE);
         v.setViewVisibility(R.id.cmp_week, c == null ? View.GONE : View.VISIBLE);
         if (c == null) {
@@ -167,6 +170,14 @@ public class AwayCompareWidgetProvider extends AppWidgetProvider {
         }
         if (size == WidgetSize.WIDE_TALL) week(ctx, v, id, c, pick.daysAgo, length);
         return v;
+    }
+
+    /** Pads the text in the ring to the ring's width; the ring is as tall as the widget or two fifths as wide. */
+    private static void keepInsideRing(Context ctx, RemoteViews v, int[] dp) {
+        float box = (dp[0] - 36) * 2 / 5f, ring = Math.min(box, dp[1] - 24); // 24 is the padding, 36 adds the gap
+        int pad = dp[0] == 0 ? 0 : Math.round(Math.max(0, (box - 0.7f * ring) / 2)
+                * ctx.getResources().getDisplayMetrics().density);
+        v.setViewPadding(R.id.cmp_center, pad, 0, pad, 0);
     }
 
     private static void ring(RemoteViews v, float away, float usual) {

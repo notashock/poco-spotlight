@@ -9,7 +9,7 @@
     android:previewImage="@drawable/preview_clock_widget"
     android:previewLayout="@layout/widget_clock"
     android:resizeMode="horizontal|vertical"
-    android:targetCellHeight="1"
+    android:targetCellHeight="2"
     android:targetCellWidth="5"
     android:updatePeriodMillis="0"
     android:widgetCategory="home_screen" />

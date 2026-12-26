@@ -4,7 +4,7 @@
     android:id="@+id/away_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_away_widget"
+    android:background="@drawable/bg_widget_solid"
     android:orientation="vertical"
     android:padding="12dp">
 
@@ -27,7 +27,7 @@
         android:contentDescription="@null"
         android:scaleType="fitXY"
         android:src="@drawable/preview_away_needle"
-        android:tint="@color/away_text" />
+        android:tint="@color/widget_text" />
 
     <TextView
         android:id="@+id/away_label"
@@ -37,7 +37,7 @@
         android:includeFontPadding="false"
         android:maxLines="1"
         android:text="Away"
-        android:textColor="@color/away_text_soft"
+        android:textColor="@color/widget_text_soft"
         android:textSize="13sp" />
 
     <LinearLayout
@@ -50,9 +50,9 @@
         <TextView
             android:id="@+id/away_total"
             android:layout_width="0dp"
-            android:layout_height="30dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:autoSizeMaxTextSize="22sp"
+            android:autoSizeMaxTextSize="30sp"
             android:autoSizeMinTextSize="12sp"
             android:autoSizeTextType="uniform"
             android:fontFamily="serif"
@@ -60,13 +60,13 @@
             android:includeFontPadding="false"
             android:maxLines="1"
             android:text="9h 38m"
-            android:textColor="@color/away_text" />
+            android:textColor="@color/widget_text" />
 
         <ImageView
             android:layout_width="18dp"
             android:layout_height="18dp"
             android:contentDescription="@null"
             android:src="@drawable/ic_away"
-            android:tint="@color/away_mark" />
+            android:tint="@color/widget_accent" />
     </LinearLayout>
 </LinearLayout>

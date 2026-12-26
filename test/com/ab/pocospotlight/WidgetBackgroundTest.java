@@ -5,7 +5,7 @@ import java.nio.file.Files;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Every widget starts on a solid card, in light and dark mode. Run from the repository root. */
+/** Every widget starts on a solid card, whose colour is set for light and dark mode, before and after Android 12. Run from the repository root. */
 public class WidgetBackgroundTest {
     public static void main(String[] args) throws Exception {
         int layouts = 0;
@@ -14,19 +14,16 @@ public class WidgetBackgroundTest {
             layouts++;
             String card = find(read(f), "android:background=\"@drawable/(\\w+)\"", f.getName()); // the root's comes first
             String color = find(read(new File("res/drawable/" + card + ".xml")), "<solid android:color=\"([^\"]+)\"", card);
-            if (color.startsWith("#")) {
-                opaque(color, f.getName());
-                continue;
-            }
             String named = "<color name=\"" + color.substring("@color/".length()) + "\">([^<]+)<";
-            for (String dir : new String[]{"values", "values-night"})
-                opaque(find(read(new File("res/" + dir + "/away_colors.xml")), named, dir + " " + color), f.getName() + " " + dir);
+            for (String dir : new String[]{"values", "values-night", "values-v31", "values-night-v31"})
+                opaque(find(read(new File("res/" + dir + "/widget_colors.xml")), named, dir + " " + color), f.getName() + " " + dir);
         }
         if (layouts == 0) throw new AssertionError("no widget layouts found");
         System.out.println("WidgetBackgroundTest: all checks passed (" + layouts + " layouts)");
     }
 
     private static void opaque(String color, String where) {
+        if (color.startsWith("@android:color/system_")) return; // the device palette is opaque
         if (color.length() != 7 && !color.toUpperCase().startsWith("#FF"))
             throw new AssertionError(where + " is see-through: " + color);
     }

@@ -5,5 +5,5 @@
     android:thicknessRatio="13"
     android:useLevel="false">
     <size android:width="200dp" android:height="200dp" />
-    <solid android:color="@color/away_ring" />
+    <solid android:color="@color/widget_track" />
 </shape>

@@ -5,7 +5,10 @@ import com.ab.pocospotlight.index.SearchIndex;
 import android.content.Context;
 import android.widget.RemoteViews;
 
-/** Solid or see-through cards behind the home-screen widgets: one choice for all of them, made in App info. */
+/**
+ * Solid or see-through cards behind the home-screen widgets: one choice for all of them, made in App info. The colours are the
+ * device's own (widget_colors.xml), so the launcher picks them and no redraw is needed when they change.
+ */
 final class WidgetBackground {
 
     private static final String PREFS = "widgets", KEY_SOLID = "solid_background";
@@ -27,19 +30,9 @@ final class WidgetBackground {
         });
     }
 
-    /** The clock, apps and search widgets: espresso in light and dark mode, because their text is always light. */
-    static void espresso(Context ctx, RemoteViews views, int root) {
-        set(views, root, isSolid(ctx) ? R.drawable.bg_widget_solid : R.drawable.bg_widget_pill);
-    }
-
-    /** Both away time widgets, which follow light and dark mode. */
-    static void away(Context ctx, RemoteViews views, int root) {
-        set(views, root, isSolid(ctx) ? R.drawable.bg_away_widget : R.drawable.bg_away_clear);
-    }
-
     /** On every update: the launcher reuses the old views, with whatever background they had. */
-    private static void set(RemoteViews views, int root, int drawable) {
-        views.setInt(root, "setBackgroundResource", drawable);
+    static void apply(Context ctx, RemoteViews views, int root) {
+        views.setInt(root, "setBackgroundResource", isSolid(ctx) ? R.drawable.bg_widget_solid : R.drawable.bg_widget_clear);
     }
 
     private WidgetBackground() {}

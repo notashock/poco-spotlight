@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Widget colours in light mode before Android 12. The -v31 files follow the wallpaper; -night is dark mode. -->
+<resources>
+    <color name="widget_card">#F7F1EA</color>
+    <color name="widget_track">#E0D5CA</color>
+    <color name="widget_picked">#14000000</color>
+    <color name="widget_accent">#B8742F</color>
+    <color name="widget_text">#241711</color>
+    <color name="widget_text_soft">#6E5D4F</color>
+</resources>

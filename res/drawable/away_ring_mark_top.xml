@@ -6,7 +6,7 @@
     android:viewportHeight="100">
     <path
         android:pathData="M50,1.8 V11.8"
-        android:strokeColor="@color/away_text"
+        android:strokeColor="@color/widget_text"
         android:strokeLineCap="round"
         android:strokeWidth="2.4" />
 </vector>
