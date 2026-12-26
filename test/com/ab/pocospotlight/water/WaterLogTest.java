@@ -12,6 +12,7 @@ public class WaterLogTest {
     }
 
     private static final long MIN = 60_000L, HOUR = 60 * MIN, DAY = 20_000, NOON = 1_700_000_000_000L;
+    private static final long SATURDAY = DAY + 1; // day 20,000 was a Friday
     private static final WaterLog.Answer DRANK = WaterLog.Answer.DRANK, AWAY = WaterLog.Answer.NOT_NEAR,
             REFILLED = WaterLog.Answer.REFILLED;
 
@@ -27,6 +28,26 @@ public class WaterLogTest {
         w.goalMl = 1_000_000; // never reached here
         for (int i = 0; i < near; i++) w.answer(DRANK, 0, d, hour);
         for (int i = 0; i < away; i++) w.answer(AWAY, 0, d, hour);
+        return w;
+    }
+
+    /** Hour 13: away from Monday to Friday, near on Saturday, nothing known about Sunday. */
+    private static WaterLog routine() {
+        WaterLog w = on();
+        for (int d = 1; d <= 5; d++) for (int i = 0; i < 2; i++) w.answer(AWAY, 0, SATURDAY - d, 13);
+        for (int i = 0; i < 3; i++) w.answer(DRANK, 0, SATURDAY, 13);
+        return w;
+    }
+
+    /** Saturdays: near at 11 and 12, away at 13. */
+    private static WaterLog beforeAway() {
+        WaterLog w = on();
+        w.goalMl = 1000;
+        for (int i = 0; i < 5; i++) {
+            w.answer(REFILLED, 0, SATURDAY, 11);
+            w.answer(REFILLED, 0, SATURDAY, 12);
+            w.answer(AWAY, 0, SATURDAY, 13);
+        }
         return w;
     }
 
@@ -75,16 +96,40 @@ public class WaterLogTest {
         check("a question ends with its day", WaterLog.decode(w.encode()).due(NOON, DAY + 1, 3), false);
 
         // ---- learning
-        check("8 of 10 near", answered(15, 8, 2, DAY).nearPercent(15), 75);
-        check("8 of 10 near: asks", answered(15, 8, 2, DAY).due(NOON, DAY + 1, 15), true);
-        check("2 of 10 near", answered(13, 2, 8, DAY).nearPercent(13), 25);
-        check("2 of 10 near: quiet", answered(13, 2, 8, DAY).due(NOON, DAY + 1, 13), false);
-        check("a quiet hour is retried after a week", answered(13, 2, 8, DAY).due(NOON, DAY + 7, 13), true);
-        check("other hours are untouched", answered(13, 2, 8, DAY).nearPercent(14), 50);
+        check("no answers yet", on().nearPercent(DAY, 13), 50);
+        w = routine();
+        check("near on Saturdays", w.nearPercent(SATURDAY + 7, 13), 71);
+        check("away on Mondays at the same hour", w.nearPercent(SATURDAY + 2, 13), 13);
+        check("asks on Saturday", w.due(NOON, SATURDAY + 7, 13), true);
+        check("quiet on Monday", routine().due(NOON, SATURDAY + 2, 13), false);
+        check("a weekday without answers is asked", routine().due(NOON, SATURDAY + 1, 13), true);
+        check("and starts from the other days", routine().nearPercent(SATURDAY + 1, 13), 27);
+        check("other hours are untouched", w.nearPercent(SATURDAY, 14), 50);
+        check("the routine is kept over a restart", WaterLog.decode(w.encode()).nearPercent(SATURDAY + 2, 13), 13);
+        w = routine();
+        w.answer(AWAY, 0, SATURDAY + 1, 13);
+        check("quiet for a week after the last try", w.due(NOON, SATURDAY + 6, 13), false);
+        check("then a quiet hour is retried, on another weekday each time", w.due(NOON, SATURDAY + 9, 13), true);
+        w = answered(13, 0, 2, DAY);
+        for (int d = 1; d < 7; d++) for (int k = 0; k < 3; k++) w.answer(DRANK, 0, DAY + 21 + d, 13);
+        check("two misses on one weekday, near on all others: still learning", w.due(NOON, DAY + 28, 13), true);
+        w.answer(AWAY, 0, DAY + 21, 13);
+        check("three misses: quiet", w.due(NOON, DAY + 28, 13), false);
+        check("one weekday is retried after 4 weeks", w.due(NOON, DAY + 49, 13), true);
         check("few answers: still learning, so it asks", answered(13, 0, 4, DAY).due(NOON, DAY + 1, 13), true);
+
+        // ---- a bit early before an hour away: the gap here is 3 hours
+        w = beforeAway();
+        w.lastDrinkAt = NOON;
+        check("not before half of the gap", w.due(NOON + 89 * MIN, SATURDAY + 7, 12), false);
+        check("last chance before an hour away", w.due(NOON + 90 * MIN, SATURDAY + 7, 12), true);
+        w = beforeAway();
+        w.lastDrinkAt = NOON;
+        check("no hurry if the next hour is fine", w.due(NOON + 90 * MIN, SATURDAY + 7, 11), false);
+
         w = answered(13, 0, 20, DAY);
         for (int i = 0; i < 20; i++) w.answer(DRANK, 0, DAY, 13);
-        check("a new routine wins over an old one", w.nearPercent(13) >= WaterLog.REMIND_PERCENT, true);
+        check("a new routine wins over an old one", w.recommended(DAY, 13), true);
         w = on();
         w.drink(NOON, DAY);
         check("a drink logged by hand teaches nothing", w.answers(), 0);

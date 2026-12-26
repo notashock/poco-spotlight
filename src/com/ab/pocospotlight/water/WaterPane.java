@@ -16,8 +16,11 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
+import java.time.temporal.TemporalAdjusters;
 import java.util.Locale;
 
 /** Progress, bottle, reminder switch and what was learned. Shown by Spotlight's Water tab and by the Water app. */
@@ -28,6 +31,7 @@ public final class WaterPane extends LinearLayout {
 
     private final Activity host;
     private final Look look;
+    private DayOfWeek routineDay; // picked in the routine card; null = today
 
     public WaterPane(Activity host, Look look) {
         super(host);
@@ -132,11 +136,17 @@ public final class WaterPane extends LinearLayout {
         addView(week, look.cardLp());
 
         LinearLayout learned = look.card();
-        learned.addView(look.cardTitle("When you are near your bottle"));
+        learned.addView(look.cardTitle("Your weekly routine"));
+        LocalDate shown = routineDay == null ? LocalDate.now() : LocalDate.now().with(TemporalAdjusters.nextOrSame(routineDay));
+        long shownDay = shown.toEpochDay();
+        String dayName = shown.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.getDefault());
         int answers = w.answers();
-        learned.addView(look.small(answers == 0 ? "Every hour starts at 50% and learns from your answers to the reminder."
-                : "Chance for each hour, learnt from " + answers + (answers == 1 ? " answer. " : " answers. ")
+        learned.addView(look.small(answers == 0 ? "The chance that you are near your bottle, for each hour of each weekday. Every hour starts at 50% and learns from your answers to the reminder."
+                : "The chance that you are near your bottle, learnt from " + answers + (answers == 1 ? " answer. " : " answers. ")
                 + "Reminders favour hours at the dashed line, " + WaterLog.REMIND_PERCENT + "%, or above."));
+        learned.addView(dayPicker(shown.getDayOfWeek()));
+        String best = bestTimes(w, shownDay);
+        learned.addView(look.small(best.isEmpty() ? "No best times for " + dayName + " yet." : "Best times on " + dayName + ": " + best + "."));
         BarsView hours = new BarsView(look);
         int n = WaterLog.END_HOUR - WaterLog.FIRST_HOUR;
         hours.barColor = water;
@@ -144,17 +154,50 @@ public final class WaterPane extends LinearLayout {
         hours.labels = new String[n];
         float[] chance = new float[n];
         for (int i = 0; i < n; i++) {
-            chance[i] = w.nearPercent(WaterLog.FIRST_HOUR + i);
+            chance[i] = w.nearPercent(shownDay, WaterLog.FIRST_HOUR + i);
             if (i % 4 == 0) hours.labels[i] = Look.hourLabel(WaterLog.FIRST_HOUR + i, false);
         }
         hours.tip = i -> Look.hourLabel(WaterLog.FIRST_HOUR + i, true) + "  " + Math.round(chance[i]) + "%";
         hours.setAverage(WaterLog.REMIND_PERCENT, "");
         hours.setValues(chance, false);
-        hours.setContentDescription("Chance of being near the bottle for each hour");
+        hours.setContentDescription("Chance of being near the bottle for each hour of " + dayName);
         learned.addView(hours, new LinearLayout.LayoutParams(-1, look.dp(150)));
         int[] recent = w.recent();
         if (recent[1] > 1) learned.addView(look.small("You were near it in " + recent[0] + " of the last " + recent[1] + " reminders."));
         addView(learned, look.cardLp());
+    }
+
+    private View dayPicker(DayOfWeek at) {
+        LinearLayout row = new LinearLayout(host);
+        row.setPadding(0, look.dp(12), 0, look.dp(2));
+        for (DayOfWeek d : DayOfWeek.values()) {
+            TextView t = look.text(13, d == at ? look.onAccent : look.text, true);
+            t.setText(d.getDisplayName(TextStyle.NARROW, Locale.getDefault()));
+            t.setContentDescription(d.getDisplayName(TextStyle.FULL, Locale.getDefault()));
+            t.setSelected(d == at);
+            t.setGravity(android.view.Gravity.CENTER);
+            t.setBackground(look.ripple(d == at ? look.water : look.track, 19, false));
+            t.setOnClickListener(v -> {
+                routineDay = d;
+                refresh();
+            });
+            LayoutParams lp = new LayoutParams(0, look.dp(38), 1f);
+            lp.leftMargin = lp.rightMargin = look.dp(3);
+            row.addView(t, lp);
+        }
+        return row;
+    }
+
+    /** "9 AM to 12 PM, 4 PM to 5 PM"; empty if there are none. */
+    private static String bestTimes(WaterLog w, long day) {
+        StringBuilder sb = new StringBuilder();
+        for (int h = WaterLog.FIRST_HOUR; h < WaterLog.END_HOUR; h++) {
+            if (!w.recommended(day, h)) continue;
+            int from = h;
+            while (h + 1 < WaterLog.END_HOUR && w.recommended(day, h + 1)) h++;
+            sb.append(sb.length() == 0 ? "" : ", ").append(Look.hourLabel(from, true)).append(" to ").append(Look.hourLabel(h + 1, true));
+        }
+        return sb.toString();
     }
 
     private View reminderCard(WaterLog w) {

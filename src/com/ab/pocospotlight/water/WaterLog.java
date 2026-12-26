@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * What was drunk, what is left in the bottle, and at which hours the user is near it. Decides when to ask.
+ * What was drunk, what is left in the bottle, and at which hours of each weekday the user is near it. Decides when to ask.
  * The amount per drink is not asked for but learned: a full bottle emptied in 5 drinks means a fifth of it each.
  * Learns only from answers to a reminder: a drink logged by hand says nothing about the times it was not logged.
  * Pure Java so it can be tested on the JVM.
@@ -17,10 +17,13 @@ public final class WaterLog {
     public static final int FIRST_HOUR = 7, END_HOUR = 23; // never asks outside these hours
     public static final int REMIND_PERCENT = 70;
     static final int LEARN_ANSWERS = 5;      // an hour with fewer answers is still being learned, so it asks
-    static final int RETRY_DAYS = 7;         // a quiet hour is asked again this often, in case the routine changed
+    private static final int LEARN_SLOT = 3; // the same for one hour of one weekday, while it looks promising
+    private static final int PRIOR = 2;      // the hour on all days counts as this many answers for one weekday
+    static final int RETRY_DAYS = 8;         // a quiet hour is asked again this often, in case the routine changed. Not 7: each try is another weekday
+    static final int RETRY_SLOT_DAYS = 28;   // the same for one weekday, when the hour is fine on other days
     static final long PAUSE_MS = 30 * 60_000L; // after "Not near it" and "Refilled"
     private static final long MIN_GAP_MS = 45 * 60_000L, MAX_GAP_MS = 180 * 60_000L;
-    private static final int HOUR_CAP = 20;  // past this many answers both counts are halved: old habits fade
+    private static final int SLOT_CAP = 6;   // past this many answers both counts are halved: old habits fade
     private static final int KEEP_DAYS = 30;
     private static final int KEEP_RESULTS = 10;
     private static final int KEEP_BOTTLES = 5;
@@ -40,8 +43,9 @@ public final class WaterLog {
     public long lastDrinkAt;
     private long pausedUntil;
     private long pendingDay = Long.MIN_VALUE; // the day of a question that is still waiting for its answer
-    private final int[] near = new int[24], asked = new int[24];
-    private final long[] askedDay = new long[24];
+    // One slot for each hour of each weekday, Monday 0 AM first.
+    private final int[] near = new int[7 * 24], asked = new int[7 * 24];
+    private final long[] askedDay = new long[7 * 24];
     private final Map<Long, Integer> days = new TreeMap<>(); // epoch day -> ml
     private String results = ""; // the latest answers, oldest first: 1 = was near, 0 = was not
 
@@ -55,14 +59,42 @@ public final class WaterLog {
         long pause = pausedUntil - now;
         if (pause > 0 && pause <= PAUSE_MS) return false; // longer: the clock was set back
         long since = now - lastDrinkAt;
-        if (since >= 0 && since < gapMs()) return false;
+        if (since >= 0 && since < gapMs() && !(since >= gapMs() / 2 && lastChance(day, hour))) return false;
         if (!worthAsking(day, hour)) return false;
         pendingDay = day;
         return true;
     }
 
     private boolean worthAsking(long day, int hour) {
-        return asked[hour] < LEARN_ANSWERS || nearPercent(hour) >= REMIND_PERCENT || day - askedDay[hour] >= RETRY_DAYS;
+        int s = slot(day, hour), answers = 0;
+        long lastDay = Long.MIN_VALUE;
+        for (int i = hour; i < asked.length; i += 24) {
+            answers += asked[i];
+            if (asked[i] > 0) lastDay = Math.max(lastDay, askedDay[i]);
+        }
+        return answers < LEARN_ANSWERS || asked[s] == 0
+                || asked[s] < LEARN_SLOT && (near[s] > 0 || share(hour) * 100 >= REMIND_PERCENT)
+                || recommended(day, hour)
+                || day - lastDay >= RETRY_DAYS || day - askedDay[s] >= RETRY_SLOT_DAYS;
+    }
+
+    /** Near the bottle now, but usually away from it in the next hour: better a bit early than hours late. */
+    private boolean lastChance(long day, int hour) {
+        return hour + 1 < END_HOUR && recommended(day, hour) && !worthAsking(day, hour + 1);
+    }
+
+    private static int slot(long day, int hour) {
+        return (int) Math.floorMod(day + 3, 7L) * 24 + hour; // epoch day 0 was a Thursday
+    }
+
+    /** Share of near answers at this hour over all weekdays: a half with no answers, then moving to the real share. */
+    private float share(int hour) {
+        int n = 0, a = 0;
+        for (int i = hour; i < asked.length; i += 24) {
+            n += near[i];
+            a += asked[i];
+        }
+        return (n + 1f) / (a + 2);
     }
 
     /** Spreads the goal evenly over the waking hours. */
@@ -71,20 +103,30 @@ public final class WaterLog {
         return Math.max(MIN_GAP_MS, Math.min(MAX_GAP_MS, gap));
     }
 
-    /** Chance in % that the user is near the bottle at this hour: 50 with no answers, then moving to the real share. */
-    public int nearPercent(int hour) {
-        return Math.round(100f * (near[hour] + 1) / (asked[hour] + 2));
+    /**
+     * Chance in % that the user is near the bottle at this hour of this day's weekday. Starts from the hour on all
+     * days, and the more answers this weekday has, the more only they count.
+     */
+    public int nearPercent(long day, int hour) {
+        int s = slot(day, hour);
+        return Math.round(100f * (near[s] + PRIOR * share(hour)) / (asked[s] + PRIOR));
+    }
+
+    /** A good time for a reminder. */
+    public boolean recommended(long day, int hour) {
+        return nearPercent(day, hour) >= REMIND_PERCENT;
     }
 
     public void answer(Answer a, long now, long day, int hour) {
         boolean isNear = a != Answer.NOT_NEAR;
-        asked[hour]++;
-        if (isNear) near[hour]++;
-        if (asked[hour] > HOUR_CAP) {
-            asked[hour] /= 2;
-            near[hour] /= 2;
+        int s = slot(day, hour);
+        asked[s]++;
+        if (isNear) near[s]++;
+        if (asked[s] > SLOT_CAP) {
+            asked[s] /= 2;
+            near[s] /= 2;
         }
-        askedDay[hour] = day;
+        askedDay[s] = day;
         results += isNear ? '1' : '0';
         if (results.length() > KEEP_RESULTS) results = results.substring(results.length() - KEEP_RESULTS);
         if (a == Answer.DRANK) {
@@ -194,9 +236,9 @@ public final class WaterLog {
         line(sb, "last", lastDrinkAt);
         line(sb, "paused", pausedUntil);
         line(sb, "pending", pendingDay);
-        for (int h = 0; h < 24; h++) {
-            if (asked[h] > 0) sb.append("hour ").append(h).append(' ').append(near[h]).append(' ')
-                    .append(asked[h]).append(' ').append(askedDay[h]).append('\n');
+        for (int s = 0; s < asked.length; s++) { // the weekday follows from the day of the last answer
+            if (asked[s] > 0) sb.append("hour ").append(s % 24).append(' ').append(near[s]).append(' ')
+                    .append(asked[s]).append(' ').append(askedDay[s]).append('\n');
         }
         for (Map.Entry<Long, Integer> d : days.entrySet()) {
             sb.append("day ").append(d.getKey()).append(' ').append(d.getValue()).append('\n');
@@ -232,9 +274,11 @@ public final class WaterLog {
                     case "hour": {
                         int h = Integer.parseInt(f[1]), n = Integer.parseInt(f[2]), a = Integer.parseInt(f[3]);
                         long d = Long.parseLong(f[4]);
-                        w.near[h] = n;
-                        w.asked[h] = a;
-                        w.askedDay[h] = d;
+                        if (h < 0 || h > 23) break;
+                        int s = slot(d, h);
+                        w.near[s] = n;
+                        w.asked[s] = a;
+                        w.askedDay[s] = d;
                         break;
                     }
                     case "day": w.days.put(Long.parseLong(f[1]), Integer.parseInt(f[2])); break;
