@@ -44,7 +44,7 @@ src/com/ab/pocospotlight/
 The top-level classes are the Android components named in the manifest. They stay in `com.ab.pocospotlight` on purpose: the phone stores their class names for widgets, accessibility and notification access, so moving them would switch those off after an update.
 
 ## Versions
-`versionName` in `AndroidManifest.xml` is the release number: 1.4.0 is released as tag `v1.4.0`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
+`versionName` in `AndroidManifest.xml` is the release number: 1.4.1 is released as tag `v1.4.1`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
 
 Installed copies update themselves from the latest GitHub release, so each release must have:
 
