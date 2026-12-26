@@ -25,8 +25,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.telecom.TelecomManager;
 import android.util.Log;
 import android.util.TypedValue;
@@ -71,7 +69,11 @@ public final class WaterGate {
 
     public static void save(Context ctx, WaterLog w) {
         prefs(ctx).edit().putString(KEY, w.encode()).apply();
-        if (!w.enabled || !w.pending() || w.style != WaterLog.Style.NOTIFY) WaterNotice.cancel(ctx);
+        if (!w.enabled || !w.pending() || w.style != WaterLog.Style.NOTIFY) {
+            WaterNotice.cancel(ctx);
+            WaterSound.stop();
+        }
+        if (!w.ring) WaterSound.stop();
     }
 
     public static boolean canSeeCalls(Context ctx) {
@@ -105,6 +107,7 @@ public final class WaterGate {
     public static void detach() {
         if (active != null) active.close();
         MAIN.removeCallbacks(LATER);
+        WaterSound.stop();
         service = null;
     }
 
@@ -123,7 +126,7 @@ public final class WaterGate {
         if (!w.enabled || !allowed(ctx, w) || !w.due(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour())) return;
         save(ctx, w); // the question is now pending: locking the phone doesn't clear it
         if (w.style == WaterLog.Style.NOTIFY) {
-            if (WaterNotice.post(ctx, w, screen) && w.vibrate) vibrate(ctx);
+            if (WaterNotice.post(ctx, w, screen)) WaterSound.start(ctx, w);
             return;
         }
         active = new WaterGate(ctx, w);
@@ -133,20 +136,13 @@ public final class WaterGate {
     static void answer(Context ctx, WaterLog.Answer a) {
         WaterLog w = load(ctx);
         if (!w.pending()) return; // already answered in the app
+        WaterSound.stop();
         w.answer(a, System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
         save(ctx, w);
         if (a != WaterLog.Answer.LATER) return;
         // For a phone that stays in use. This clock stops while the phone sleeps; then the next unlock asks.
         MAIN.removeCallbacks(LATER);
         MAIN.postDelayed(LATER, WaterLog.LATER_MS);
-    }
-
-    private static void vibrate(Context ctx) {
-        Vibrator v = ctx.getSystemService(Vibrator.class);
-        if (v == null || !v.hasVibrator()) return;
-        // Marked as a notification, so Do Not Disturb applies and Android allows it from the background.
-        v.vibrate(VibrationEffect.createWaveform(new long[]{0, 200, 150, 200}, -1),
-                new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());
     }
 
     // ---------------------------------------------------------------- one block, from unlock to answer or screen off
@@ -156,12 +152,12 @@ public final class WaterGate {
     private final BlockRules rules = new BlockRules();
     private final View view;
     private boolean shown;
-    private boolean vibrate; // once, when the block first shows
+    private WaterLog sound; // its ring and vibration start once, when the block first shows
 
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            show(rules.visible(callOrAlarm(), SystemClock.elapsedRealtime()));
+            show(rules.visible(callOrAlarm(ctx), SystemClock.elapsedRealtime()));
             if (active == WaterGate.this) MAIN.postDelayed(this, TICK_MS);
         }
     };
@@ -176,7 +172,7 @@ public final class WaterGate {
     private WaterGate(Context ctx, WaterLog w) {
         this.ctx = ctx;
         wm = ctx.getSystemService(WindowManager.class);
-        vibrate = w.vibrate;
+        sound = w;
         view = blockView(ctx, w, this::answer, v -> openEmergencyDialer());
         ctx.registerReceiver(screenOff, new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
@@ -201,8 +197,9 @@ public final class WaterGate {
             if (on) wm.addView(view, params());
             else wm.removeViewImmediate(view);
             shown = on;
-            if (on && vibrate) vibrate(ctx);
-            if (on) vibrate = false;
+            if (!on) WaterSound.stop();
+            else if (sound != null) WaterSound.start(ctx, sound);
+            if (on) sound = null;
         } catch (RuntimeException e) {
             Log.e(TAG, on ? "block could not be shown" : "block could not be removed", e);
         }
@@ -221,10 +218,10 @@ public final class WaterGate {
         return lp;
     }
 
-    private boolean callOrAlarm() {
+    static boolean callOrAlarm(Context ctx) {
         try {
             TelecomManager tm = ctx.getSystemService(TelecomManager.class);
-            if (tm != null && tm.isInCall()) return true; // ringing counts, also when silenced
+            if (tm != null && canSeeCalls(ctx) && tm.isInCall()) return true; // ringing counts, also when silenced
             AudioManager am = ctx.getSystemService(AudioManager.class);
             if (am == null) return false;
             if (am.getMode() != AudioManager.MODE_NORMAL) return true; // internet calls

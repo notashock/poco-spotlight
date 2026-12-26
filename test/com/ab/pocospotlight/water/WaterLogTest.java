@@ -174,6 +174,7 @@ public class WaterLogTest {
         w = answered(15, 3, 1, DAY);
         w.setBottle(750);
         w.style = WaterLog.Style.NOTIFY;
+        w.ring = true;
         w.vibrate = true;
         w.setGapMinutes(90);
         w.setHours(8, 24);
@@ -182,7 +183,7 @@ public class WaterLogTest {
         w.drink(NOON, DAY);
         check("round trip", WaterLog.decode(w.encode()).encode(), w.encode());
         WaterLog r = WaterLog.decode(w.encode());
-        check("settings are kept", r.style + " " + r.vibrate + " " + r.gapMinutes() + " " + r.startHour() + " " + r.endHour(), "NOTIFY true 90 8 24");
+        check("settings are kept", r.style + " " + r.ring + " " + r.vibrate + " " + r.gapMinutes() + " " + r.startHour() + " " + r.endHour(), "NOTIFY true true 90 8 24");
         check("bad settings are skipped", WaterLog.decode("style X\nhours 20 5\ngap -1").gapMs(), 2 * HOUR);
         check("nothing saved yet", WaterLog.decode(null).goalMl, 2000);
         check("bad lines are skipped", WaterLog.decode("goal 0\nper x\nhour 99 1 1 1\nhour\n\nbottle 750").bottleMl(), 750);

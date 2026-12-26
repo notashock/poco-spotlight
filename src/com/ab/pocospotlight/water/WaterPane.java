@@ -222,8 +222,10 @@ public final class WaterPane extends LinearLayout {
         int gap = at;
         c.addView(look.button("How often: " + (w.gapMinutes() == 0 ? "Automatic, about every " + minutes(Math.round(w.gapMs() / 60_000f))
                 : gaps[gap]), v -> pick("How often", gaps, gap, (l, i) -> l.setGapMinutes(GAPS[i]))));
+        c.addView(look.button("Ring: " + (w.ring ? "On" : "Off"), v -> editWater(l -> l.ring = !l.ring)));
         c.addView(look.button("Vibrate: " + (w.vibrate ? "On" : "Off"), v -> editWater(l -> l.vibrate = !l.vibrate)));
-        c.addView(look.small("The time counts from your last drink, and the reminder comes at the next unlock after that. "
+        c.addView(look.small((w.ring ? "It repeats your notification sound until you answer, for up to 30 seconds. Silent mode keeps it quiet. " : "")
+                + "The time counts from your last drink, and the reminder comes at the next unlock after that. "
                 + "It still skips hours when you are usually away from your bottle."));
         return c;
     }

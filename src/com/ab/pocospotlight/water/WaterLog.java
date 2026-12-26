@@ -36,7 +36,7 @@ public final class WaterLog {
     public boolean enabled;
     public int goalMl = 2000;
     public Style style = Style.STRICT;
-    public boolean vibrate;
+    public boolean ring, vibrate;
     private int gapMinutes;                  // at least this long between drinks; 0 = worked out from the goal
     private int startHour = 7, endHour = 23; // never asks outside these hours; 24 = midnight
     private int bottleMl = 1000;
@@ -229,6 +229,7 @@ public final class WaterLog {
         line(sb, "enabled", enabled ? 1 : 0);
         line(sb, "goal", goalMl);
         sb.append("style ").append(style.name()).append('\n');
+        line(sb, "ring", ring ? 1 : 0);
         line(sb, "vibrate", vibrate ? 1 : 0);
         line(sb, "gap", gapMinutes);
         sb.append("hours ").append(startHour).append(' ').append(endHour).append('\n');
@@ -267,6 +268,7 @@ public final class WaterLog {
                     case "enabled": w.enabled = f[1].equals("1"); break;
                     case "goal": w.goalMl = positive(f[1]); break;
                     case "style": w.style = Style.valueOf(f[1]); break;
+                    case "ring": w.ring = f[1].equals("1"); break;
                     case "vibrate": w.vibrate = f[1].equals("1"); break;
                     case "gap": w.setGapMinutes(Integer.parseInt(f[1])); break;
                     case "hours": w.setHours(Integer.parseInt(f[1]), Integer.parseInt(f[2])); break;
