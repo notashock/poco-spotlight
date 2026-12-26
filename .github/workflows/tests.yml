@@ -28,6 +28,10 @@ jobs:
           "$aapt2" compile --dir res -o build/res.zip
           "$aapt2" link -I "$jar" --manifest AndroidManifest.xml --java build/gen -o build/app.apk build/res.zip
           javac -nowarn -encoding UTF-8 -cp "$jar" -d build/out $(find src test build/gen -name '*.java')
+      - name: Build the standalone Water Reminder
+        run: |
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/34.0.0"
+          water-app/build.sh
       - name: Run every test suite
         run: |
           jar="$ANDROID_HOME/platforms/android-34/android.jar"

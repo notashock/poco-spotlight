@@ -40,10 +40,20 @@ src/com/ab/pocospotlight/
 ├── health/    restart decision (RestartPolicy), restart watchdog (AppHealth), debug log
 ├── update/    in-app updates: rules (UpdatePolicy), download and install (AppUpdater)
 ├── water/     water reminder: what is due and learned (WaterLog), the full-screen block (WaterGate, BlockRules)
-└── ui/        now-playing card and the rule for when it shows, app icon cache
+└── ui/        now-playing card and the rule for when it shows, app icon cache, dashboard look and charts
+water-app/              the water reminder as an app of its own (see below)
 ```
 
 The top-level classes are the Android components named in the manifest. They stay in `com.ab.pocospotlight` on purpose: the phone stores their class names for widgets, accessibility and notification access, so moving them would switch those off after an update.
+
+## Water Reminder, the standalone app
+`water-app/` is the water reminder on its own, for people who don't use Spotlight: package `com.ab.waterreminder`, Android 8 or newer. It has only its manifest, icon, accessibility service and start screen; the reminder itself is the same code Spotlight uses (`water/`, `ui/Look`, `ui/RingView`, `ui/BarsView`, `ui/LineBar`). It has no internet permission, so it can't update itself either.
+
+```
+ANDROID_JAR=<sdk>/platforms/android-34/android.jar BUILD_TOOLS=<sdk>/build-tools/34.0.0 water-app/build.sh
+```
+
+This leaves `build/water/WaterReminder-unsigned.apk` for `apksigner`. Always sign it with the same key, or an update won't install over the old version. With both apps on one phone, turn the reminder on in only one of them: they keep separate logs and would both block.
 
 ## Versions
 `versionName` in `AndroidManifest.xml` is the release number: 1.4.1 is released as tag `v1.4.1`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.

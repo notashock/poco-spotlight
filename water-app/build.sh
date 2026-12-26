@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Builds the standalone Water Reminder. Run from the repository root with ANDROID_JAR (platform 34) and
+# BUILD_TOOLS (34.0.0) set. Leaves build/water/WaterReminder-unsigned.apk, aligned and ready for apksigner.
+# On Windows, run it in Git Bash.
+set -euo pipefail
+out=build/water
+exe=""; sep=":"
+case "$(uname -s)" in MINGW*|MSYS*) exe=".exe"; sep=";";; esac
+aapt2="$BUILD_TOOLS/aapt2$exe"
+rm -rf "$out"
+mkdir -p "$out/flat" "$out/gen" "$out/classes" "$out/dex"
+
+# Its own resources, plus the few of Spotlight's that the shared screens use.
+"$aapt2" compile --dir water-app/res -o "$out/app.zip"
+"$aapt2" compile -o "$out/flat" res/values/colors.xml res/values-night/colors.xml res/drawable/ic_water.xml
+# The shared code reads com.ab.pocospotlight.R, so R is generated under that name.
+"$aapt2" link -I "$ANDROID_JAR" --manifest water-app/AndroidManifest.xml --custom-package com.ab.pocospotlight \
+    --java "$out/gen" -o "$out/base.apk" "$out/app.zip" "$out"/flat/*.flat
+
+# -sourcepath pulls in only the shared classes the app really uses.
+# -parameters: without it, d8 34.0.0 crashes on enums compiled by JDK 21.
+javac -nowarn -parameters -encoding UTF-8 --release 17 -cp "$ANDROID_JAR" -sourcepath "src${sep}water-app/src${sep}$out/gen" \
+    -d "$out/classes" water-app/src/com/ab/waterreminder/*.java
+java -cp "$BUILD_TOOLS/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$ANDROID_JAR" \
+    --output "$out/dex" $(find "$out/classes" -name '*.class')
+cp "$out/base.apk" "$out/full.apk"
+jar --update --file "$out/full.apk" --no-manifest -C "$out/dex" classes.dex
+"$BUILD_TOOLS/zipalign$exe" -f 4 "$out/full.apk" "$out/WaterReminder-unsigned.apk"
+echo "$out/WaterReminder-unsigned.apk"

@@ -1,7 +1,6 @@
 package com.ab.pocospotlight.water;
 
 import com.ab.pocospotlight.R;
-import com.ab.pocospotlight.health.DebugLog;
 
 import android.Manifest;
 import android.app.KeyguardManager;
@@ -26,6 +25,7 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.telecom.TelecomManager;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -48,6 +48,7 @@ import java.time.LocalTime;
 public final class WaterGate {
 
     private static final String PREFS = "spotlight_prefs", KEY = "water_log";
+    private static final String TAG = "Water";
     private static final long TICK_MS = 500L; // only while the block is up and the screen is on
 
     private static WaterGate active;
@@ -63,6 +64,11 @@ public final class WaterGate {
 
     public static boolean canSeeCalls(Context ctx) {
         return ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Whether the block can appear at all. */
+    static boolean running() {
+        return service != null;
     }
 
     /** The accessibility service started, which also happens after a phone restart or a crash. */
@@ -150,7 +156,7 @@ public final class WaterGate {
             else wm.removeViewImmediate(view);
             shown = on;
         } catch (RuntimeException e) {
-            DebugLog.e("water", on ? "block could not be shown" : "block could not be removed", e);
+            Log.e(TAG, on ? "block could not be shown" : "block could not be removed", e);
         }
     }
 
@@ -180,7 +186,7 @@ public final class WaterGate {
             }
             return false;
         } catch (RuntimeException e) {
-            DebugLog.e("water", "call check failed", e);
+            Log.e(TAG, "call check failed", e);
             return true; // can't tell: never cover a call
         }
     }
@@ -195,7 +201,7 @@ public final class WaterGate {
             try {
                 ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
             } catch (RuntimeException e) {
-                DebugLog.e("water", "emergency dialer did not open", e);
+                Log.e(TAG, "emergency dialer did not open", e);
                 continue;
             }
             rules.emergencyOpened(ri.activityInfo.packageName, SystemClock.elapsedRealtime());
