@@ -142,6 +142,7 @@ Each candidate app gets four features from 0 to 1. Its score is their weighted s
 **`QuickballService.java`**
 - `loadTop5Recents()` uses the snapshot if it matches the app on screen; otherwise it runs today's code.
 - Slot 0 is always the most recent app. The predictor picks the other four, shown in recency order, so the arc looks as it does today when prediction and recency agree.
+- The built-in Security app (`com.miui.securitycenter`) is never a bubble. If it was the most recent app, slot 0 goes to the one before it.
 
 **`IdleIndexOptimizerService.java`**
 - Drop transitions for uninstalled apps, through `SwitchSuggestions` on its own thread.
@@ -193,7 +194,7 @@ The base weights and priorities never change here; only learned counts do.
 - `rankedForNow` uses the snapshot built when the home screen appears; otherwise today's list. Empty slots are filled from today's list.
 - The best 5 apps fill the first row and the next 5 the second.
 - An app that stays in its row keeps its slot; only replaced apps change.
-- The phone's built-in Security app (`com.miui.securitycenter`) is never shown; the next best app takes its slot. It is removed after scoring, so training, Quickball and search are unaffected.
+- The phone's built-in Security app (`com.miui.securitycenter`) is never shown; the next best app takes its slot. It is removed after scoring, so training and search are unaffected.
 - When Quickball is off, app switches are not added to recents, so the prediction uses only the last app instead of an old list.
 - Refresh when a new home-screen snapshot is ready, instead of on every app opened. Keep the refreshes for the 30-minute timer, resizing and usage-access changes.
 - Make `refresh` synchronized, because it would also run on the background thread.

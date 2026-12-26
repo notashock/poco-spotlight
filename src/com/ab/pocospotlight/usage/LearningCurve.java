@@ -79,9 +79,9 @@ public final class LearningCurve {
         replay(switches, zone, (c, s, reopened, usage, day, hour) -> {
             int point = (int) ((long) done[0]++ * POINTS / n);
             PredictionScore.record(learned, point, s.pkg, s.viaHome, reopened, names(c, c.bubbles(ball, 5)),
-                    names(c, c.top(search, c.apps.size(), -1)), forWidget(names(c, c.top(widget, c.apps.size(), -1))));
+                    names(c, c.top(search, c.apps.size(), -1)), visible(names(c, c.top(widget, c.apps.size(), -1))));
             List<String> recent = c.apps.subList(0, c.recentCount);
-            PredictionScore.record(plain, point, s.pkg, s.viaHome, reopened, recent, recent, forWidget(recent));
+            PredictionScore.record(plain, point, s.pkg, s.viaHome, reopened, visible(recent), recent, visible(recent));
         });
         float[] model = new float[POINTS], recentsOnly = new float[POINTS];
         for (int i = 0; i < POINTS; i++) {
@@ -97,9 +97,10 @@ public final class LearningCurve {
         return out;
     }
 
-    private static List<String> forWidget(List<String> apps) {
+    /** Without the apps that Quickball and the widget never show. */
+    private static List<String> visible(List<String> apps) {
         List<String> out = new ArrayList<>(apps);
-        out.removeAll(SwitchPredictor.WIDGET_HIDDEN);
+        out.removeAll(SwitchPredictor.HIDDEN);
         return out;
     }
 
