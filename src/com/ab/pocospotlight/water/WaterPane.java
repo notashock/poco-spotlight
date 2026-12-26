@@ -18,6 +18,7 @@ import android.widget.Toast;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.TextStyle;
 import java.time.temporal.TemporalAdjusters;
@@ -81,23 +82,29 @@ public final class WaterPane extends LinearLayout {
         progress.setContentDescription(WaterLog.amount(ml) + " of " + WaterLog.amount(w.goalMl) + " today");
         hero.addView(progress, new LinearLayout.LayoutParams(-1, look.dp(216)));
         LinearLayout actions = new LinearLayout(host);
-        TextView drank = look.button("I drank", v -> editWater(l -> l.drink(System.currentTimeMillis(), LocalDate.now().toEpochDay())));
+        int using = w.using();
+        TextView drank = look.button("I drank", v -> editWater(l -> {
+            l.use(using);
+            l.drink(System.currentTimeMillis(), LocalDate.now().toEpochDay());
+        }));
         drank.setTextColor(look.onAccent);
         drank.setBackground(look.ripple(water, 22, false));
-        TextView refilled = look.button("I refilled it", v -> editWater(WaterLog::refill));
-        refilled.setTextColor(look.text);
-        refilled.setBackground(look.ripple(look.track, 22, false));
-        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -2, 1f), right = new LinearLayout.LayoutParams(0, -2, 1f);
-        left.topMargin = right.topMargin = look.dp(14);
-        left.rightMargin = look.dp(10);
-        actions.addView(drank, left);
-        actions.addView(refilled, right);
+        if (w.bottles() < 2) {
+            actions.addView(drank, half(false));
+            actions.addView(refillButton("I refilled it", 0), half(true));
+        } else {
+            hero.addView(drank);
+            for (int i = 0; i < w.bottles(); i++) {
+                actions.addView(refillButton("Refilled " + WaterLog.amount(w.bottleMl(i)), i), half(i > 0));
+            }
+        }
         hero.addView(actions);
         hero.addView(look.button("Daily goal: " + WaterLog.amount(w.goalMl), v -> pickGoal(w.goalMl)));
         addView(hero, look.cardLp());
 
         LinearLayout bottle = look.card();
-        bottle.addView(look.cardTitle(w.needsRefill() ? "Time to refill the bottle" : "About " + WaterLog.amount(w.leftMl()) + " left in the bottle"));
+        bottle.addView(look.cardTitle(w.needsRefill() ? "Time to refill " + WaterGate.bottleName(w, using)
+                : "About " + WaterLog.amount(w.leftMl()) + " left in " + WaterGate.bottleName(w, using)));
         LineBar level = new LineBar(look);
         level.setColor(water);
         level.setFraction(Math.min(1f, w.leftMl() / (float) w.bottleMl()));
@@ -107,9 +114,26 @@ public final class WaterPane extends LinearLayout {
         int more = w.drinksLeft(), learnedFrom = w.bottlesLearned();
         bottle.addView(look.small((more == 0 ? "" : more == 1 ? "Refill after 1 more drink. " : "Refill after " + more + " more drinks. ")
                 + "You drink about " + WaterLog.amount(w.drinkMl()) + " at a time"
-                + (learnedFrom == 0 ? ". That is a first guess, until you have emptied one bottle from full."
-                : ", learnt from your last " + (learnedFrom == 1 ? "bottle." : learnedFrom + " bottles."))));
-        bottle.addView(look.button("Bottle size: " + WaterLog.amount(w.bottleMl()), v -> askBottle(WaterLog::setBottle)));
+                + (learnedFrom == 0 ? ". That is a first guess, until you have emptied " + (w.bottles() < 2 ? "one" : "this") + " bottle from full."
+                : ", learnt from the last " + (learnedFrom == 1 ? "time" : learnedFrom + " times") + " you emptied it.")));
+        if (w.bottles() < 2) {
+            bottle.addView(look.button("Bottle size: " + WaterLog.amount(w.bottleMl()), v -> askBottle(0, l -> { })));
+            bottle.addView(look.button("Add a second bottle", v -> askBottle(1, l -> { })));
+        } else {
+            LinearLayout pick = new LinearLayout(host);
+            for (int i = 0; i < w.bottles(); i++) {
+                int which = i;
+                TextView b = look.button(WaterLog.amount(w.bottleMl(i)), v -> editWater(l -> l.pickBottle(which, System.currentTimeMillis(),
+                        LocalDate.now().toEpochDay(), LocalTime.now().getHour())));
+                b.setSelected(i == using);
+                b.setTextColor(i == using ? look.onAccent : look.text);
+                b.setBackground(look.ripple(i == using ? water : look.track, 22, false));
+                pick.addView(b, half(i > 0));
+            }
+            bottle.addView(pick);
+            bottle.addView(look.small("The app picks the bottle you usually refill around this time. If it is wrong, tap the other one."));
+            bottle.addView(look.button("Edit bottles", v -> editBottles(w)));
+        }
         addView(bottle, look.cardLp());
 
         if (works) addView(reminderCard(w), look.cardLp());
@@ -226,10 +250,7 @@ public final class WaterPane extends LinearLayout {
         } else if (!w.enabled) {
             c.addView(look.button("Turn on", v -> {
                 if (w.bottleKnown()) editWater(l -> l.enabled = true);
-                else askBottle((l, ml) -> {
-                    l.setBottle(ml);
-                    l.enabled = true;
-                });
+                else askBottle(0, l -> l.enabled = true);
             }));
         }
         if ("xiaomi".equalsIgnoreCase(Build.MANUFACTURER)) {
@@ -269,31 +290,64 @@ public final class WaterPane extends LinearLayout {
                 .setNegativeButton("Cancel", null).show();
     }
 
-    private void askBottle(java.util.function.ObjIntConsumer<WaterLog> set) {
+    private LayoutParams half(boolean right) {
+        LayoutParams lp = new LayoutParams(0, -2, 1f);
+        lp.topMargin = look.dp(14);
+        if (right) lp.leftMargin = look.dp(10);
+        return lp;
+    }
+
+    private TextView refillButton(String label, int which) {
+        TextView b = look.button(label, v -> editWater(l -> {
+            long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
+            int hour = LocalTime.now().getHour();
+            l.pickBottle(which, now, day, hour);
+            l.refill(now, day, hour);
+        }));
+        b.setTextColor(look.text);
+        b.setBackground(look.ripple(look.track, 22, false));
+        return b;
+    }
+
+    private void editBottles(WaterLog w) {
+        String a = WaterLog.amount(w.bottleMl(0)), b = WaterLog.amount(w.bottleMl(1));
+        new android.app.AlertDialog.Builder(host).setTitle("Edit bottles")
+                .setItems(new String[]{"Change the size of " + a, "Change the size of " + b, "Remove " + a, "Remove " + b}, (d, i) -> {
+                    if (i < 2) askBottle(i, l -> { });
+                    else editWater(l -> l.removeBottle(i - 2));
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Asks for the size of a bottle, saves it and then does the rest. */
+    private void askBottle(int which, java.util.function.Consumer<WaterLog> then) {
         android.widget.EditText in = new android.widget.EditText(host);
         in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         in.setHint("For example 1000");
         FrameLayout box = new FrameLayout(host);
         box.setPadding(look.dp(22), look.dp(4), look.dp(22), 0);
         box.addView(in);
-        new android.app.AlertDialog.Builder(host).setTitle("How much does your bottle hold, in ml?")
+        new android.app.AlertDialog.Builder(host).setTitle(which == 0 ? "How much does your bottle hold, in ml?" : "How much does the second bottle hold, in ml?")
                 .setMessage("It is printed on most bottles. 1 litre is 1000 ml.")
                 .setView(box)
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (d, which) -> {
+                .setPositiveButton("Save", (d, button) -> {
                     int ml;
                     try {
                         ml = Integer.parseInt(in.getText().toString().trim());
                     } catch (NumberFormatException e) {
                         ml = 0;
                     }
-                    if (ml < WaterLog.MIN_BOTTLE_ML || ml > WaterLog.MAX_BOTTLE_ML) {
-                        Toast.makeText(host, "Enter " + WaterLog.MIN_BOTTLE_ML + " to " + WaterLog.MAX_BOTTLE_ML + " ml",
-                                Toast.LENGTH_LONG).show();
+                    int size = ml;
+                    if (!WaterGate.load(host).sizeFits(which, size)) {
+                        Toast.makeText(host, "Enter " + WaterLog.MIN_BOTTLE_ML + " to " + WaterLog.MAX_BOTTLE_ML
+                                + " ml, and not the size of your other bottle", Toast.LENGTH_LONG).show();
                         return;
                     }
-                    int size = ml;
-                    editWater(l -> set.accept(l, size));
+                    editWater(l -> {
+                        l.setBottle(which, size);
+                        then.accept(l);
+                    });
                 }).show();
     }
 }
