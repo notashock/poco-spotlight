@@ -17,6 +17,6 @@ public class WaterApp extends Application {
             public void onReceive(Context context, Intent intent) {
                 WaterGate.check();
             }
-        }, new IntentFilter(Intent.ACTION_USER_PRESENT)); // for a locked phone there is WaterAlarm
+        }, new IntentFilter(Intent.ACTION_USER_PRESENT)); // WaterAlarm covers the rest
     }
 }

@@ -44,20 +44,30 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The water reminder: a full-screen block that only an answer removes. It is checked when the phone is unlocked,
- * and an alarm (WaterAlarm) wakes a locked phone when a drink is due. Main thread only. Needs the accessibility service, whose windows stay on top of
- * every app; calls, ringing alarms and the emergency dialer still come through (BlockRules).
+ * The water reminder: a full-screen block that only an answer removes. An alarm (WaterAlarm) shows it when a drink is
+ * due, on a locked phone or over the app in use, and an unanswered one comes back at the next unlock. Main thread only.
+ * Needs the accessibility service, whose windows stay on top of every app; calls, ringing alarms and the emergency
+ * dialer still come through (BlockRules).
  */
 public final class WaterGate {
 
     private static final String PREFS = "spotlight_prefs";
     static final String KEY = "water_log";
     private static final String TAG = "Water";
-    private static final long BUSY_MS = 10 * 60_000L; // an alarm that finds the phone in use tries again after this
+    private static final long BUSY_MS = 10 * 60_000L; // a reminder that falls in a call tries again after this
+    private static final long SETTLE_MS = 1000L; // a tap this soon was meant for the app that the block just covered
     private static final long TICK_MS = 500L; // only while the block is up and the screen is on
 
     private static WaterGate active;
     private static Context service; // the accessibility service while it runs
+
+    /** Back on before the phone locked itself: no unlock follows that would bring the question back. */
+    private static final BroadcastReceiver screenOn = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            if (inUse(c)) check();
+        }
+    };
 
     public static WaterLog load(Context ctx) {
         WaterLog w = WaterLog.decode(prefs(ctx).getString(KEY, null));
@@ -101,6 +111,7 @@ public final class WaterGate {
 
     /** The accessibility service started, which also happens after a phone restart or a crash. */
     public static void attach(Context accessibilityService) {
+        if (service == null) accessibilityService.registerReceiver(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON));
         service = accessibilityService;
         if (inUse(service)) check();
         else WaterAlarm.plan(service, load(service));
@@ -112,7 +123,10 @@ public final class WaterGate {
 
     public static void detach() {
         if (active != null) active.close();
-        if (service != null) WaterAlarm.cancel(service);
+        if (service != null) {
+            WaterAlarm.cancel(service);
+            service.unregisterReceiver(screenOn);
+        }
         service = null;
     }
 
@@ -123,7 +137,7 @@ public final class WaterGate {
         if (!p.equals(active.ctx.getPackageName()) && !p.equals("com.android.systemui")) active.rules.onWindow(p);
     }
 
-    /** The phone was just unlocked. */
+    /** Blocks the phone if a drink is due. Called when it is unlocked, and by the alarm. */
     public static void check() {
         Context ctx = service;
         if (ctx == null || active != null || !canSeeCalls(ctx)) return; // blind to calls: never risk covering one
@@ -137,11 +151,11 @@ public final class WaterGate {
         active.tick.run();
     }
 
-    /** A drink is due. Wakes a locked phone; somebody who is using it, or is in a call, is not interrupted. */
+    /** A drink is due, whether the phone is locked or in use. Only a call or a ringing alarm postpones it. */
     static void onAlarm() {
         Context ctx = service;
         if (ctx == null || active != null) return;
-        if (inUse(ctx) || callOrAlarm(ctx)) {
+        if (callOrAlarm(ctx)) {
             WaterAlarm.set(ctx, System.currentTimeMillis() + BUSY_MS);
             return;
         }
@@ -157,6 +171,7 @@ public final class WaterGate {
     private final BlockRules rules = new BlockRules();
     private final View view;
     private boolean shown;
+    private long shownAt;
     private PowerManager.WakeLock screen; // keeps it on while the reminder may ring
     private WaterLog sound; // its ring and vibration start once, when the block first shows
 
@@ -184,7 +199,7 @@ public final class WaterGate {
     }
 
     private void answer(WaterLog.Answer a, int bottle, boolean picked) {
-        if (active != this) return;
+        if (active != this || SystemClock.elapsedRealtime() - shownAt < SETTLE_MS) return;
         WaterLog w = load(ctx);
         long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
         int hour = LocalTime.now().getHour();
@@ -217,6 +232,7 @@ public final class WaterGate {
             if (on) wm.addView(view, params());
             else wm.removeViewImmediate(view);
             shown = on;
+            if (on) shownAt = SystemClock.elapsedRealtime();
             if (!on) WaterSound.stop();
             else if (sound != null) WaterSound.start(ctx, sound);
             if (on) sound = null;

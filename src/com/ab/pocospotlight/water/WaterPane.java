@@ -230,7 +230,7 @@ public final class WaterPane extends LinearLayout {
         boolean works = w.enabled && service && calls;
         c.addView(look.cardTitle(works ? "Strict reminder is on" : w.enabled ? "Strict reminder can't run" : "Strict reminder is off"));
         c.addView(look.small("When a drink is due, the screen turns on, even if the phone is locked, and stays blocked until you answer. "
-                + "If you are using the phone at that moment, it waits until you lock or unlock it. Calls, ringing alarms "
+                + "If you are using the phone at that moment, it covers the app you are in. Calls, ringing alarms "
                 + "and the emergency dialer still work. It asks from " + Look.hourLabel(WaterLog.FIRST_HOUR, true) + " to "
                 + Look.hourLabel(WaterLog.END_HOUR, true) + "."));
         if (!service) {
