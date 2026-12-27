@@ -303,6 +303,8 @@ public class WaterLogTest {
                 "250 ml, 1 L, 1.25 L, 2.5 L");
 
         // ---- the block steps aside
+        check("a tap meant for the covered app is no answer", BlockRules.takesAnswer(5000, 5000 + BlockRules.STRAY_TAP_MS - 1), false);
+        check("later taps are answers", BlockRules.takesAnswer(5000, 5000 + BlockRules.STRAY_TAP_MS), true);
         BlockRules b = new BlockRules();
         check("blocks", b.visible(false, 0), true);
         check("a call wins", b.visible(true, 0), false);

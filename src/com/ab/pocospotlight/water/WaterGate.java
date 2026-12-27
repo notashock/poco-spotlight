@@ -45,7 +45,7 @@ import java.util.List;
 
 /**
  * The water reminder: a full-screen block that only an answer removes. It is checked when the phone is unlocked,
- * and an alarm (WaterAlarm) wakes a locked phone when a drink is due. Main thread only. Needs the accessibility service, whose windows stay on top of
+ * and an alarm (WaterAlarm) brings it up when a drink is due, whether the phone is locked or in use. Main thread only. Needs the accessibility service, whose windows stay on top of
  * every app; calls, ringing alarms and the emergency dialer still come through (BlockRules).
  */
 public final class WaterGate {
@@ -53,7 +53,7 @@ public final class WaterGate {
     private static final String PREFS = "spotlight_prefs";
     static final String KEY = "water_log";
     private static final String TAG = "Water";
-    private static final long BUSY_MS = 10 * 60_000L; // an alarm that finds the phone in use tries again after this
+    private static final long BUSY_MS = 10 * 60_000L; // an alarm during a call or a ringing alarm tries again after this
     private static final long TICK_MS = 500L; // only while the block is up and the screen is on
 
     private static WaterGate active;
@@ -137,11 +137,11 @@ public final class WaterGate {
         active.tick.run();
     }
 
-    /** A drink is due. Wakes a locked phone; somebody who is using it, or is in a call, is not interrupted. */
+    /** A drink is due. Wakes a locked phone and interrupts one in use, but never a call or a ringing alarm. */
     static void onAlarm() {
         Context ctx = service;
         if (ctx == null || active != null) return;
-        if (inUse(ctx) || callOrAlarm(ctx)) {
+        if (callOrAlarm(ctx)) {
             WaterAlarm.set(ctx, System.currentTimeMillis() + BUSY_MS);
             return;
         }
@@ -157,6 +157,7 @@ public final class WaterGate {
     private final BlockRules rules = new BlockRules();
     private final View view;
     private boolean shown;
+    private long shownAt;
     private PowerManager.WakeLock screen; // keeps it on while the reminder may ring
     private WaterLog sound; // its ring and vibration start once, when the block first shows
 
@@ -184,7 +185,7 @@ public final class WaterGate {
     }
 
     private void answer(WaterLog.Answer a, int bottle, boolean picked) {
-        if (active != this) return;
+        if (active != this || !BlockRules.takesAnswer(shownAt, SystemClock.elapsedRealtime())) return;
         WaterLog w = load(ctx);
         long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
         int hour = LocalTime.now().getHour();
@@ -217,6 +218,7 @@ public final class WaterGate {
             if (on) wm.addView(view, params());
             else wm.removeViewImmediate(view);
             shown = on;
+            if (on) shownAt = SystemClock.elapsedRealtime();
             if (!on) WaterSound.stop();
             else if (sound != null) WaterSound.start(ctx, sound);
             if (on) sound = null;
