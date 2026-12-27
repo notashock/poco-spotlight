@@ -97,6 +97,23 @@
             android:textColor="@color/widget_text_soft"
             android:textSize="13sp" />
 
+        <!-- Shrinks to fit: a cut-off line would lose the time. -->
+        <TextView
+            android:id="@+id/clock_water"
+            android:layout_width="match_parent"
+            android:layout_height="16dp"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:textColor="@color/widget_accent"
+            android:autoSizeMaxTextSize="12sp"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeStepGranularity="0.5sp"
+            android:autoSizeTextType="uniform"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/clock_media"
             android:layout_width="match_parent"

@@ -6,6 +6,7 @@ import com.ab.pocospotlight.health.*;
 import com.ab.pocospotlight.search.AppEntry;
 import com.ab.pocospotlight.ui.IconCache;
 import com.ab.pocospotlight.ui.IconRules;
+import com.ab.pocospotlight.water.WaterAlarm;
 import com.ab.pocospotlight.water.WaterGate;
 
 import android.app.Application;
@@ -83,6 +84,7 @@ public class SpotlightApp extends Application {
 
         // Unlocking ends a break and may show the home screen, so both widgets are brought up to date right then.
         // The water reminder is checked too; at the time a drink is due it has an alarm (water/WaterAlarm).
+        WaterAlarm.onChange(() -> ClockWidgetProvider.refresh(app)); // it shows the time of the next one
         registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
