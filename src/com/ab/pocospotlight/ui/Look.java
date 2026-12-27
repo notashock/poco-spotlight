@@ -36,7 +36,7 @@ public final class Look {
         track = ctx.getColor(R.color.wb_track);
         tonal = ctx.getColor(R.color.wb_tonal);
         ripple = ctx.getColor(R.color.sp_fg_22);
-        water = ctx.getColor(R.color.wb_c2);
+        water = ctx.getColor(R.color.sp_water);
     }
 
     public LinearLayout card() {
