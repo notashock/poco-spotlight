@@ -15,7 +15,8 @@ import java.util.TreeMap;
  * The amount per drink is not asked for but learned: a full bottle emptied in 5 drinks means a fifth of it each.
  * There can be two bottles, such as one at the office and one at home. Each keeps its own level, and which one is in
  * use is learned from the times at which they are refilled.
- * Learns only from answers to a reminder: a drink logged by hand says nothing about the times it was not logged.
+ * Learns the hours from answers to a reminder and from what is logged by hand. A log can only say "near", never "away",
+ * so it counts once per hour and day; the reminders in that hour on the other days supply the rest.
  * Pure Java so it can be tested on the JVM.
  */
 public final class WaterLog {
@@ -55,6 +56,7 @@ public final class WaterLog {
     private final List<long[]> uses = new ArrayList<>(); // when each bottle was refilled or picked: {day, hour, bottle}
     public long lastDrinkAt;
     private long pausedUntil;
+    private long nearHour = Long.MIN_VALUE; // the latest hour that was counted as near, in hours since day 0
     private long pendingDay = Long.MIN_VALUE; // the day of a question that is still waiting for its answer
     // One slot for each hour of each weekday, Monday 0 AM first.
     private final int[] near = new int[7 * 24], asked = new int[7 * 24];
@@ -166,14 +168,7 @@ public final class WaterLog {
 
     public void answer(Answer a, long now, long day, int hour) {
         boolean isNear = a != Answer.NOT_NEAR;
-        int s = slot(day, hour);
-        asked[s]++;
-        if (isNear) near[s]++;
-        if (asked[s] > SLOT_CAP) {
-            asked[s] /= 2;
-            near[s] /= 2;
-        }
-        askedDay[s] = day;
+        learn(isNear, day, hour);
         results += isNear ? '1' : '0';
         if (results.length() > KEEP_RESULTS) results = results.substring(results.length() - KEEP_RESULTS);
         if (a == Answer.DRANK) {
@@ -185,10 +180,41 @@ public final class WaterLog {
         pausedUntil = now + PAUSE_MS;
     }
 
+    private void learn(boolean isNear, long day, int hour) {
+        int s = slot(day, hour);
+        asked[s]++;
+        if (isNear) {
+            near[s]++;
+            nearHour = day * 24 + hour;
+        }
+        if (asked[s] > SLOT_CAP) {
+            asked[s] /= 2;
+            near[s] /= 2;
+        }
+        askedDay[s] = day;
+    }
+
+    /** A drink that the user logged without being asked. */
+    public void logDrink(long now, long day, int hour) {
+        drink(now, day);
+        logged(day, hour);
+    }
+
+    /** A refill that the user logged without being asked. */
+    public void logRefill(long now, long day, int hour) {
+        refill(now, day, hour);
+        logged(day, hour);
+    }
+
+    /** Several logs in one hour are one visit to the bottle, not several proofs. */
+    private void logged(long day, int hour) {
+        if (hour >= FIRST_HOUR && hour < END_HOUR && nearHour != day * 24 + hour) learn(true, day, hour);
+    }
+
     // ---------------------------------------------------------------- drinking
 
     /** Taken from the bottle in use. */
-    public void drink(long now, long day) {
+    void drink(long now, long day) {
         Bottle b = bottles.get(using);
         days.merge(day, drinkMl(), Integer::sum);
         days.keySet().removeIf(d -> d <= day - KEEP_DAYS);
@@ -200,7 +226,7 @@ public final class WaterLog {
     }
 
     /** The bottle in use was empty and is full again. */
-    public void refill(long now, long day, int hour) {
+    void refill(long now, long day, int hour) {
         Bottle b = bottles.get(using);
         if (b.fromFull && b.sips > 0) {
             b.perDrink.add(Math.max(1, b.ml / b.sips));
@@ -346,7 +372,8 @@ public final class WaterLog {
         return days.getOrDefault(day, 0);
     }
 
-    public int answers() {
+    /** Answers and logs that the routine rests on. Old ones fade. */
+    public int learnedFrom() {
         int n = 0;
         for (int a : asked) n += a;
         return n;
@@ -382,6 +409,7 @@ public final class WaterLog {
         line(sb, "last", lastDrinkAt);
         line(sb, "paused", pausedUntil);
         line(sb, "pending", pendingDay);
+        line(sb, "near", nearHour);
         for (int s = 0; s < asked.length; s++) { // the weekday follows from the day of the last answer
             if (asked[s] > 0) sb.append("hour ").append(s % 24).append(' ').append(near[s]).append(' ')
                     .append(asked[s]).append(' ').append(askedDay[s]).append('\n');
@@ -432,6 +460,7 @@ public final class WaterLog {
                     case "last": w.lastDrinkAt = Long.parseLong(f[1]); break;
                     case "paused": w.pausedUntil = Long.parseLong(f[1]); break;
                     case "pending": w.pendingDay = Long.parseLong(f[1]); break;
+                    case "near": w.nearHour = Long.parseLong(f[1]); break;
                     case "hour": {
                         int h = Integer.parseInt(f[1]), n = Integer.parseInt(f[2]), a = Integer.parseInt(f[3]);
                         long d = Long.parseLong(f[4]);

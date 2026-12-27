@@ -1,6 +1,7 @@
 package com.ab.pocospotlight;
 
 import com.ab.pocospotlight.health.*;
+import com.ab.pocospotlight.water.WaterAlarm;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
@@ -24,12 +25,14 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.format.DateFormat;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.View;
 import android.widget.RemoteViews;
 
 import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
 
 /**
@@ -44,6 +47,10 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     private static final String ACTION_GREETING = "com.ab.pocospotlight.CLOCK_GREETING";
     private static final String ACTION_SHAPE = "com.ab.pocospotlight.CLOCK_SHAPE";
     private static final String EXTRA_KEY = "media_key";
+    /** Room (dp) for the water reminder in a row of its own, in the dial-and-digits layout and in the pill. */
+    private static final int WATER_ROW_MIN_TALL_DP = 115, WATER_ROW_MIN_PILL_DP = 68;
+    /** From this width (dp) the whole sentence fits. */
+    private static final int WATER_FULL_MIN_DP = 330;
     private static final String PREFS = "clock_widget";
     private static final int[] DIALS = {R.drawable.dial_circle, R.drawable.dial_squircle, R.drawable.dial_flower};
     /** Below this width (dp) the track controls are only play / pause, so the title stays readable. */
@@ -141,13 +148,15 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             }
             if (title.isEmpty()) title = appLabel(ctx, c.getPackageName());
         }
-        String key = greeting + '|' + show + '|' + playing + '|' + title + '|' + artist + '|' + (c == null ? "" : c.getPackageName());
+        long waterAt = WaterAlarm.next();
+        String water = waterAt < 0 ? "" : DateFormat.getTimeFormat(ctx).format(new Date(waterAt));
+        String key = greeting + '|' + water + '|' + show + '|' + playing + '|' + title + '|' + artist + '|' + (c == null ? "" : c.getPackageName());
         if (key.equals(sLastKey)) return;
 
         PendingIntent player = show ? playerIntent(ctx, c) : null;
         try {
             for (int id : ids) {
-                awm.updateAppWidget(id, build(ctx, id, awm.getAppWidgetOptions(id), greeting, show, playing, title, artist, player));
+                awm.updateAppWidget(id, build(ctx, id, awm.getAppWidgetOptions(id), greeting, water, show, playing, title, artist, player));
             }
             sLastKey = key;
             DebugLog.i("media", "clock widget: " + (show ? (playing ? "playing " : "paused ") + c.getPackageName() : "clock only"));
@@ -157,7 +166,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     }
 
     /** One widget in the layout for its size. The layouts share view ids; a view a layout lacks is skipped. */
-    static RemoteViews build(Context ctx, int id, Bundle options, String greeting, boolean show, boolean playing,
+    static RemoteViews build(Context ctx, int id, Bundle options, String greeting, String water, boolean show, boolean playing,
                              String title, String artist, PendingIntent player) {
         WidgetSize size = WidgetSize.of(options, WidgetSize.WIDE);
         int[] dp = WidgetSize.dp(options);
@@ -172,7 +181,6 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         }
         RemoteViews views = new RemoteViews(ctx.getPackageName(), layout);
         WidgetBackground.apply(ctx, views, R.id.widget_root);
-        views.setTextViewText(R.id.clock_greeting, greeting);
         views.setOnClickPendingIntent(R.id.widget_root, searchIntent(ctx, false, 0));
         views.setOnClickPendingIntent(R.id.widget_btn_mic, searchIntent(ctx, true, 1));
         views.setImageViewResource(R.id.clock_dial_shape, DIALS[shape(ctx, id)]);
@@ -190,6 +198,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             views.setViewVisibility(R.id.clock_date, show && !roomy ? View.GONE : View.VISIBLE); // the track takes its place
             views.setTextViewTextSize(R.id.clock_media_title, TypedValue.COMPLEX_UNIT_SP, roomy ? 14 : 12);
         }
+        showWater(views, size, dp, greeting, water, show);
         views.setViewVisibility(R.id.clock_ampm, tightPill ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.clock_search_hint, narrowPill ? View.GONE : View.VISIBLE);
         views.setViewVisibility(R.id.clock_info, show ? View.GONE : View.VISIBLE);
@@ -211,6 +220,20 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             if (player != null) views.setOnClickPendingIntent(R.id.clock_media_text, player);
         }
         return views;
+    }
+
+    /**
+     * The time of the next water reminder, shortened where the full line would be cut off. Without a spare row it takes
+     * the greeting's place. A 2x1 widget has no room for it, and neither has any one-row or 2x2 widget next to a track.
+     */
+    private static void showWater(RemoteViews views, WidgetSize size, int[] dp, String greeting, String water, boolean show) {
+        boolean any = !water.isEmpty(), tall = size == WidgetSize.WIDE_TALL;
+        boolean ownRow = any && (tall ? !show && dp[1] >= WATER_ROW_MIN_TALL_DP
+                : !show && (size == WidgetSize.SQUARE || dp[1] >= WATER_ROW_MIN_PILL_DP));
+        String line = (tall && dp[0] >= WATER_FULL_MIN_DP ? "Next water reminder at " : tall ? "Next water at " : "Water at ") + water;
+        views.setTextViewText(R.id.clock_water, line);
+        views.setViewVisibility(R.id.clock_water, ownRow ? View.VISIBLE : View.GONE);
+        views.setTextViewText(R.id.clock_greeting, !any || ownRow ? greeting : (tall && !show ? "Next water at " : "Water at ") + water);
     }
 
     /** The playing session, else the most recent one; null without Notification access. */

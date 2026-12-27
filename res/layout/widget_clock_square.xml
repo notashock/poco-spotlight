@@ -47,6 +47,19 @@
         android:textColor="@color/widget_text"
         android:textSize="13sp" />
 
+    <TextView
+        android:id="@+id/clock_water"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textColor="@color/widget_accent"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
     <LinearLayout
         android:id="@+id/clock_media"
         android:layout_width="match_parent"

@@ -85,7 +85,7 @@ public final class WaterPane extends LinearLayout {
         int using = w.using();
         TextView drank = look.button("I drank", v -> editWater(l -> {
             l.use(using);
-            l.drink(System.currentTimeMillis(), LocalDate.now().toEpochDay());
+            l.logDrink(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
         }));
         drank.setTextColor(look.onAccent);
         drank.setBackground(look.ripple(water, 22, false));
@@ -164,9 +164,9 @@ public final class WaterPane extends LinearLayout {
         LocalDate shown = routineDay == null ? LocalDate.now() : LocalDate.now().with(TemporalAdjusters.nextOrSame(routineDay));
         long shownDay = shown.toEpochDay();
         String dayName = shown.getDayOfWeek().getDisplayName(TextStyle.FULL, Locale.getDefault());
-        int answers = w.answers();
-        learned.addView(look.small(answers == 0 ? "The chance that you are near your bottle, for each hour of each weekday. Every hour starts at 50% and learns from your answers to the reminder."
-                : "The chance that you are near your bottle, learnt from " + answers + (answers == 1 ? " answer. " : " answers. ")
+        int answers = w.learnedFrom();
+        learned.addView(look.small(answers == 0 ? "The chance that you are near your bottle, for each hour of each weekday. Every hour starts at 50% and learns from your answers to the reminder and from the drinks and refills you log yourself."
+                : "The chance that you are near your bottle, learnt from " + answers + (answers == 1 ? " answer or log. " : " answers and logs. ")
                 + "Reminders favour hours at the dashed line, " + WaterLog.REMIND_PERCENT + "%, or above."));
         learned.addView(dayPicker(shown.getDayOfWeek()));
         String best = bestTimes(w, shownDay);
@@ -303,7 +303,7 @@ public final class WaterPane extends LinearLayout {
             long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
             int hour = LocalTime.now().getHour();
             l.pickBottle(which, now, day, hour);
-            l.refill(now, day, hour);
+            l.logRefill(now, day, hour);
         }));
         b.setTextColor(look.text);
         b.setBackground(look.ripple(look.track, 22, false));

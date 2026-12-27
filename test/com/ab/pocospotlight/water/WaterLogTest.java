@@ -186,8 +186,32 @@ public class WaterLogTest {
         for (int i = 0; i < 20; i++) w.answer(DRANK, 0, DAY, 13);
         check("a new routine wins over an old one", w.recommended(DAY, 13), true);
         w = on();
-        w.drink(NOON, DAY);
-        check("a drink logged by hand teaches nothing", w.answers(), 0);
+        w.logDrink(NOON, DAY, 13);
+        check("a drink logged by hand counts as near", w.nearPercent(DAY, 13), 78);
+        w.logDrink(NOON, DAY, 13);
+        w = WaterLog.decode(w.encode());
+        w.logRefill(NOON, DAY, 13);
+        check("once per hour, also after a restart", w.learnedFrom() + " " + w.nearPercent(DAY, 13), "1 78");
+        check("but each drink is counted", w.ml(DAY), 500);
+        w.logRefill(NOON, DAY, 14);
+        w.logDrink(NOON, DAY + 7, 13);
+        check("another hour and another week count", w.learnedFrom(), 3);
+        check("it was no reminder", w.recent()[1], 0);
+        w.logDrink(NOON, DAY, 3);
+        check("nothing to learn at night", w.learnedFrom(), 3);
+        w = on();
+        w.answer(DRANK, NOON, DAY, 13);
+        w.logRefill(NOON, DAY, 13);
+        check("a refill right after the answer is the same visit", w.learnedFrom(), 1);
+        w = on();
+        w.answer(AWAY, NOON, DAY, 13);
+        w.logDrink(NOON, DAY, 13);
+        check("back at the bottle after being away: both count", w.learnedFrom() + " " + w.nearPercent(DAY, 13), "2 50");
+        w = routine();
+        w.logDrink(NOON, SATURDAY + 2, 13);
+        check("one log doesn't undo a quiet hour", w.recommended(SATURDAY + 9, 13), false);
+        for (int i = 1; i <= 6; i++) w.logDrink(NOON, SATURDAY + 2 + 7 * i, 13);
+        check("logs week after week do", w.recommended(SATURDAY + 51, 13), true);
         check("latest answers", answered(9, 8, 4, DAY).recent()[0] + " of " + answered(9, 8, 4, DAY).recent()[1], "6 of 10");
 
         // ---- bottle and amount per drink

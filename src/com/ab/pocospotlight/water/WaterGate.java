@@ -93,7 +93,7 @@ public final class WaterGate {
         WaterLog w = load(ctx);
         long day = LocalDate.now().toEpochDay();
         int ml = w.drinkMl();
-        w.drink(System.currentTimeMillis(), day);
+        w.logDrink(System.currentTimeMillis(), day, LocalTime.now().getHour());
         save(ctx, w);
         return "Logged " + WaterLog.amount(ml) + ". " + WaterLog.amount(w.ml(day)) + " of " + WaterLog.amount(w.goalMl) + " today."
                 + (w.needsRefill() ? " Time to refill." : "");
