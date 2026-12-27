@@ -39,6 +39,7 @@ public final class NowPlayingCard {
 
     /** Screen came to the front: follow volume and players, which pause() dropped. */
     public void resume() {
+        if (inFront) return;
         inFront = true;
         listenForVolume(true);
         listenForPlayback(true);

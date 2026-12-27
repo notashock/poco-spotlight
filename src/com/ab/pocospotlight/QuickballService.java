@@ -1,5 +1,6 @@
 package com.ab.pocospotlight;
 
+import com.ab.pocospotlight.index.SearchIndex;
 import com.ab.pocospotlight.usage.SwitchPredictor;
 import com.ab.pocospotlight.usage.SwitchSuggestions;
 import com.ab.pocospotlight.search.*;
@@ -295,6 +296,12 @@ public class QuickballService extends Service {
                     prevHoveredIdx = -1;
                     hoverChangedAt = 0;
                     handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                    // A tap, a swipe and a hold all start by opening the ball. Doing it now answers the finger at
+                    // once, and resizing the window is over before the tap has search to open.
+                    morphToBall();
+                    if (IconCache.SEARCH.isEmpty()) { // first open since the app started: use the time until the tap ends
+                        SearchIndex.IO.execute(() -> SpotlightActivity.warmIcons(getApplicationContext()));
+                    }
                     return true;
 
                 case MotionEvent.ACTION_MOVE:
@@ -363,7 +370,9 @@ public class QuickballService extends Service {
                         return true;
                     }
                     if (!moved && event.getAction() == MotionEvent.ACTION_UP) {
-                        launchSearchPortraitFirst();
+                        launchSearchPortraitFirst(event.getEventTime());
+                    } else if (!moved) {
+                        morphToArc(true); // the system took the touch, as for a back swipe
                     } else {
                         scheduleCollapse();
                     }
@@ -373,20 +382,18 @@ public class QuickballService extends Service {
         });
     }
 
-    private void launchSearchPortraitFirst() {
-        morphToBall();
-        boolean wasLandscape = isLandscape(this);
-        acquirePortraitLock(this);
-        if (!wasLandscape) {
-            startSpotlightNow();
+    private void launchSearchPortraitFirst(long tappedAt) {
+        if (!isLandscape(this)) { // nothing to rotate, so no lock window to add either
+            startSpotlightNow(tappedAt);
             return;
         }
+        acquirePortraitLock(this);
         final long deadline = System.currentTimeMillis() + 550L;
         Runnable waitForPortrait = new Runnable() {
             @Override
             public void run() {
                 if (!isLandscape(QuickballService.this) || System.currentTimeMillis() >= deadline) {
-                    handler.postDelayed(QuickballService.this::startSpotlightNow, 60L);
+                    handler.postDelayed(() -> startSpotlightNow(tappedAt), 60L);
                 } else {
                     handler.postDelayed(this, 30L);
                 }
@@ -395,22 +402,27 @@ public class QuickballService extends Service {
         handler.postDelayed(waitForPortrait, 30L);
     }
 
-    private void startSpotlightNow() {
+    private void startSpotlightNow(long tappedAt) {
         Intent launch = new Intent(QuickballService.this, SpotlightActivity.class);
         launch.setAction("com.ab.pocospotlight.OPEN_SEARCH");
         launch.putExtra(SpotlightActivity.EXTRA_START_MIC, false);
         launch.putExtra(SpotlightActivity.EXTRA_DEFER_KEYBOARD, true);
-        // Ball centre on screen, so search can grow out of it. Skipped in landscape: the activity opens
-        // in portrait, where these coordinates would point somewhere else.
-        if (ballView != null && ballView.isAttachedToWindow() && !isLandscape(this)) {
-            int[] loc = new int[2];
-            ballView.getLocationOnScreen(loc);
-            launch.putExtra(SpotlightActivity.EXTRA_ORIGIN_X, loc[0] + ballView.getWidth() / 2f);
-            launch.putExtra(SpotlightActivity.EXTRA_ORIGIN_Y, loc[1] + ballView.getHeight() / 2f);
+        launch.putExtra(SpotlightActivity.EXTRA_TAPPED_AT, tappedAt);
+        // Ball centre on screen, so search can grow out of it: where the open ball rests, as it may still be
+        // moving there. Skipped in landscape: the activity opens in portrait, where this would be elsewhere.
+        if (!isLandscape(this)) {
+            launch.putExtra(SpotlightActivity.EXTRA_ORIGIN_X, (float) ballCenterX());
+            launch.putExtra(SpotlightActivity.EXTRA_ORIGIN_Y, lp.y + containerH / 2f);
         }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        // Search animates itself; a system animation on top would only delay and blur it.
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         startActivity(launch);
         handler.postDelayed(() -> morphToArc(true), 260L);
+    }
+
+    private int ballCenterX() {
+        return isOnRight ? dm.widthPixels - edgeMargin - ballSize / 2 : edgeMargin + ballSize / 2;
     }
 
     private void enterRepositionMode() {
@@ -539,9 +551,7 @@ public class QuickballService extends Service {
 
         int overlayW = arcRadius + bubbleSize + dp(168);
         int overlayH = arcRadius * 2 + bubbleSize + dp(48);
-        int ballCenterX = isOnRight
-                ? (dm.widthPixels - edgeMargin - ballSize / 2)
-                : (edgeMargin + ballSize / 2);
+        int ballCenterX = ballCenterX();
         int ballCenterY = lp.y + containerH / 2;
 
         radialLp = new WindowManager.LayoutParams(
