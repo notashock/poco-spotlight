@@ -45,7 +45,7 @@ import java.util.List;
 
 /**
  * The water reminder: a full-screen block that only an answer removes. An alarm (WaterAlarm) shows it when a drink is
- * due, on a locked phone or over the app in use, and an unanswered one comes back at the next unlock. Main thread only.
+ * due, on a locked phone or over the app in use, and an unanswered one comes back when the screen turns on. Main thread only.
  * Needs the accessibility service, whose windows stay on top of every app; calls, ringing alarms and the emergency
  * dialer still come through (BlockRules).
  */
@@ -53,6 +53,8 @@ public final class WaterGate {
 
     private static final String PREFS = "spotlight_prefs";
     static final String KEY = "water_log";
+    private static final String UNDO_TO = "water_undo_to", UNDO_FROM = "water_undo_from"; // the log before and after the latest entry
+    static final String REPEATED = "You logged a drink less than a minute ago, so this one is not counted.";
     private static final String TAG = "Water";
     private static final long BUSY_MS = 10 * 60_000L; // a reminder that falls in a call tries again after this
     private static final long SETTLE_MS = 1000L; // a tap this soon was meant for the app that the block just covered
@@ -61,11 +63,16 @@ public final class WaterGate {
     private static WaterGate active;
     private static Context service; // the accessibility service while it runs
 
-    /** Back on before the phone locked itself: no unlock follows that would bring the question back. */
+    /**
+     * An unanswered question comes back over the lock screen, without ringing again: the screen also turns on for
+     * notifications. Back on before the phone locked itself counts as an unlock, because none follows.
+     */
     private static final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            if (inUse(c)) check();
+            boolean unlocked = inUse(c);
+            if (!unlocked && !load(c).waiting(LocalDate.now().toEpochDay())) return;
+            check(unlocked);
         }
     };
 
@@ -84,6 +91,25 @@ public final class WaterGate {
         WaterAlarm.plan(ctx, w);
     }
 
+    /** Saves a drink, a refill or an answer so that undo() can take it back. */
+    static void saveLogged(Context ctx, String before, WaterLog w) {
+        prefs(ctx).edit().putString(UNDO_TO, before).putString(UNDO_FROM, w.encode()).apply();
+        save(ctx, w);
+    }
+
+    /** Only while nothing else has changed since, so that undoing never loses a setting or a newer question. */
+    static boolean canUndo(Context ctx) {
+        String from = prefs(ctx).getString(UNDO_FROM, null);
+        return from != null && from.equals(prefs(ctx).getString(KEY, null));
+    }
+
+    static void undo(Context ctx) {
+        if (!canUndo(ctx)) return;
+        WaterLog w = WaterLog.decode(prefs(ctx).getString(UNDO_TO, null));
+        prefs(ctx).edit().remove(UNDO_TO).remove(UNDO_FROM).apply();
+        save(ctx, w);
+    }
+
     public static boolean canSeeCalls(Context ctx) {
         return ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
     }
@@ -91,10 +117,11 @@ public final class WaterGate {
     /** Logs one drink without opening anything. Returns the message for the user. */
     public static String logDrink(Context ctx) {
         WaterLog w = load(ctx);
+        String before = w.encode();
         long day = LocalDate.now().toEpochDay();
         int ml = w.drinkMl();
-        w.logDrink(System.currentTimeMillis(), day, LocalTime.now().getHour());
-        save(ctx, w);
+        if (!w.logDrink(System.currentTimeMillis(), day, LocalTime.now().getHour())) return REPEATED;
+        saveLogged(ctx, before, w);
         return "Logged " + WaterLog.amount(ml) + ". " + WaterLog.amount(w.ml(day)) + " of " + WaterLog.amount(w.goalMl) + " today."
                 + (w.needsRefill() ? " Time to refill." : "");
     }
@@ -139,6 +166,10 @@ public final class WaterGate {
 
     /** Blocks the phone if a drink is due. Called when it is unlocked, and by the alarm. */
     public static void check() {
+        check(true);
+    }
+
+    private static void check(boolean mayRing) {
         Context ctx = service;
         if (ctx == null || active != null || !canSeeCalls(ctx)) return; // blind to calls: never risk covering one
         WaterLog w = load(ctx);
@@ -148,6 +179,7 @@ public final class WaterGate {
         }
         save(ctx, w); // the question is now pending: locking the phone doesn't clear it
         active = new WaterGate(ctx, w);
+        if (!mayRing) active.sound = null;
         active.tick.run();
     }
 
@@ -186,7 +218,7 @@ public final class WaterGate {
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            close(); // the next unlock brings it back
+            close(); // it comes back when the screen turns on
         }
     };
 
@@ -201,12 +233,13 @@ public final class WaterGate {
     private void answer(WaterLog.Answer a, int bottle, boolean picked) {
         if (active != this || SystemClock.elapsedRealtime() - shownAt < SETTLE_MS) return;
         WaterLog w = load(ctx);
+        String before = w.encode();
         long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
         int hour = LocalTime.now().getHour();
         if (picked) w.pickBottle(bottle, now, day, hour);
         else w.use(bottle);
         w.answer(a, now, day, hour);
-        save(ctx, w);
+        saveLogged(ctx, before, w);
         close();
     }
 

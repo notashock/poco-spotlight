@@ -131,6 +131,7 @@ public class WaterLogTest {
         w = on();
         w.due(at(DAY, 12), DAY, 12);
         check("next: none while a question waits", next(w, at(DAY, 12)), -1L);
+        check("it waits", w.waiting(DAY) + " " + w.waiting(DAY + 1) + " " + on().waiting(DAY), "true false false");
         w = answered(13, 0, 6, DAY - 7);
         for (int i = 0; i < 6; i++) w.answer(AWAY, 0, DAY - 7, 14);
         w.answer(AWAY, 0, DAY - 1, 13);
@@ -188,17 +189,22 @@ public class WaterLogTest {
         w = on();
         w.logDrink(NOON, DAY, 13);
         check("a drink logged by hand counts as near", w.nearPercent(DAY, 13), 78);
-        w.logDrink(NOON, DAY, 13);
+        check("a repeated tap is not another drink", w.logDrink(NOON + 59_999, DAY, 13) + " " + w.ml(DAY), "false 250");
+        check("and does not move the next reminder", w.lastDrinkAt, NOON);
+        check("a minute later it is one", w.logDrink(NOON + MIN, DAY, 13), true);
         w = WaterLog.decode(w.encode());
         w.logRefill(NOON, DAY, 13);
         check("once per hour, also after a restart", w.learnedFrom() + " " + w.nearPercent(DAY, 13), "1 78");
         check("but each drink is counted", w.ml(DAY), 500);
         w.logRefill(NOON, DAY, 14);
-        w.logDrink(NOON, DAY + 7, 13);
+        w.logDrink(NOON + 5 * MIN, DAY + 7, 13);
         check("another hour and another week count", w.learnedFrom(), 3);
         check("it was no reminder", w.recent()[1], 0);
-        w.logDrink(NOON, DAY, 3);
+        w.logDrink(NOON + HOUR, DAY, 3);
         check("nothing to learn at night", w.learnedFrom(), 3);
+        w = on();
+        w.answer(DRANK, NOON, DAY, 13);
+        check("nor is a log right after the answer", w.logDrink(NOON + MIN / 2, DAY, 13), false);
         w = on();
         w.answer(DRANK, NOON, DAY, 13);
         w.logRefill(NOON, DAY, 13);
@@ -210,7 +216,7 @@ public class WaterLogTest {
         w = routine();
         w.logDrink(NOON, SATURDAY + 2, 13);
         check("one log doesn't undo a quiet hour", w.recommended(SATURDAY + 9, 13), false);
-        for (int i = 1; i <= 6; i++) w.logDrink(NOON, SATURDAY + 2 + 7 * i, 13);
+        for (int i = 1; i <= 6; i++) w.logDrink(NOON + i * HOUR, SATURDAY + 2 + 7 * i, 13);
         check("logs week after week do", w.recommended(SATURDAY + 51, 13), true);
         check("latest answers", answered(9, 8, 4, DAY).recent()[0] + " of " + answered(9, 8, 4, DAY).recent()[1], "6 of 10");
 

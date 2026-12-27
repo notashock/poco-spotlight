@@ -65,6 +65,14 @@ public final class WaterPane extends LinearLayout {
         WaterGate.save(host, w);
     }
 
+    /** Logs a drink or a refill; the change returns false if it was a repeated tap. */
+    private void log(java.util.function.Predicate<WaterLog> change) {
+        WaterLog w = WaterGate.load(host);
+        String before = w.encode();
+        if (change.test(w)) WaterGate.saveLogged(host, before, w);
+        else Toast.makeText(host, WaterGate.REPEATED, Toast.LENGTH_SHORT).show();
+    }
+
     /** Reads the log again and rebuilds the cards. */
     public void refresh() {
         WaterLog w = WaterGate.load(host);
@@ -83,9 +91,9 @@ public final class WaterPane extends LinearLayout {
         hero.addView(progress, new LinearLayout.LayoutParams(-1, look.dp(216)));
         LinearLayout actions = new LinearLayout(host);
         int using = w.using();
-        TextView drank = look.button("I drank", v -> editWater(l -> {
+        TextView drank = look.button("I drank", v -> log(l -> {
             l.use(using);
-            l.logDrink(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
+            return l.logDrink(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
         }));
         drank.setTextColor(look.onAccent);
         drank.setBackground(look.ripple(water, 22, false));
@@ -99,6 +107,7 @@ public final class WaterPane extends LinearLayout {
             }
         }
         hero.addView(actions);
+        if (WaterGate.canUndo(host)) hero.addView(look.button("Undo last log", v -> WaterGate.undo(host)));
         hero.addView(look.button("Daily goal: " + WaterLog.amount(w.goalMl), v -> pickGoal(w.goalMl)));
         addView(hero, look.cardLp());
 
@@ -299,11 +308,12 @@ public final class WaterPane extends LinearLayout {
     }
 
     private TextView refillButton(String label, int which) {
-        TextView b = look.button(label, v -> editWater(l -> {
+        TextView b = look.button(label, v -> log(l -> {
             long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
             int hour = LocalTime.now().getHour();
             l.pickBottle(which, now, day, hour);
             l.logRefill(now, day, hour);
+            return true;
         }));
         b.setTextColor(look.text);
         b.setBackground(look.ripple(look.track, 22, false));
