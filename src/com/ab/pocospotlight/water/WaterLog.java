@@ -1,6 +1,10 @@
 package com.ab.pocospotlight.water;
 
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -74,15 +78,38 @@ public final class WaterLog {
     /** Whether the phone should be blocked now. Once true it stays true that day until answer() or drink(). */
     public boolean due(long now, long day, int hour) {
         if (!enabled || hour < FIRST_HOUR || hour >= END_HOUR) return false;
-        if (pendingDay == day) return true;
+        if (pendingDay != day && !newQuestion(now, day, hour)) return false;
+        pendingDay = day;
+        return true;
+    }
+
+    /**
+     * When the next question of today comes up, or -1. None while one is waiting for its answer, and none planned
+     * before the first hour, so that a look at the phone at night does not wake the user in the morning.
+     */
+    public long nextAsk(long now, ZoneId zone) {
+        ZonedDateTime t = Instant.ofEpochMilli(now).atZone(zone);
+        long day = t.toLocalDate().toEpochDay();
+        if (!enabled || t.getHour() < FIRST_HOUR || pendingDay == day) return -1;
+        // Only at these moments can the answer turn from no to yes.
+        List<Long> moments = new ArrayList<>(Arrays.asList(now, pausedUntil, lastDrinkAt + gapMs() / 2, lastDrinkAt + gapMs()));
+        for (int h = t.getHour() + 1; h < END_HOUR; h++) moments.add(t.toLocalDate().atTime(h, 0).atZone(zone).toInstant().toEpochMilli());
+        Collections.sort(moments);
+        for (long m : moments) {
+            ZonedDateTime at = Instant.ofEpochMilli(m).atZone(zone);
+            if (m < now || at.toLocalDate().toEpochDay() != day || at.getHour() >= END_HOUR) continue;
+            if (newQuestion(m, day, at.getHour())) return m;
+        }
+        return -1;
+    }
+
+    private boolean newQuestion(long now, long day, int hour) {
         if (ml(day) >= goalMl) return false;
         long pause = pausedUntil - now;
         if (pause > 0 && pause <= PAUSE_MS) return false; // longer: the clock was set back
         long since = now - lastDrinkAt;
         if (since >= 0 && since < gapMs() && !(since >= gapMs() / 2 && lastChance(day, hour))) return false;
-        if (!worthAsking(day, hour)) return false;
-        pendingDay = day;
-        return true;
+        return worthAsking(day, hour);
     }
 
     private boolean worthAsking(long day, int hour) {
