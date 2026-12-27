@@ -10,7 +10,7 @@ import android.os.Build;
 import java.time.ZoneId;
 
 /**
- * Wakes the phone for a reminder that comes up while it is locked. There is at most one alarm, for the next question,
+ * Brings up a reminder at the moment a drink is due, and wakes the phone for it if it is asleep. There is at most one alarm, for the next question,
  * and none while a question is waiting: a sleeping phone is woken once per reminder and never just to look.
  */
 public final class WaterAlarm extends BroadcastReceiver {
