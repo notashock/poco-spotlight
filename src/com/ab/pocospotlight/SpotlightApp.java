@@ -82,7 +82,7 @@ public class SpotlightApp extends Application {
         }, pkgFilter);
 
         // Unlocking ends a break and may show the home screen, so both widgets are brought up to date right then.
-        // It is also the only moment the water reminder is checked: the phone is awake and in the user's hand.
+        // The water reminder is checked too; for a locked phone it has an alarm (water/WaterAlarm).
         registerReceiver(new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {

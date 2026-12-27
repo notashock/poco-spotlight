@@ -71,6 +71,10 @@ public class WaterLogTest {
         return w.bottleMl();
     }
 
+    private static long next(WaterLog w, long now) {
+        return w.nextAsk(now, java.time.ZoneOffset.UTC);
+    }
+
     private static long at(long day, int hour) {
         return (day * 24 + hour) * HOUR;
     }
@@ -106,6 +110,33 @@ public class WaterLogTest {
         w = on();
         w.answer(DRANK, NOON, DAY, 12);
         check("setting the clock back does not buy quiet", w.due(NOON - 5 * HOUR, DAY, 7), true);
+
+        // ---- the alarm for a locked phone (DAY is a Friday; all times in UTC)
+        w = on();
+        w.answer(DRANK, at(DAY, 12), DAY, 12);
+        check("next: when the gap is over", next(w, at(DAY, 12)), at(DAY, 14));
+        check("next: asking for it changes nothing", w.due(at(DAY, 13), DAY, 13), false);
+        w = on();
+        w.answer(AWAY, at(DAY, 12), DAY, 12);
+        check("next: after the pause", next(w, at(DAY, 12)), at(DAY, 12) + 30 * MIN);
+        check("next: now, if it is due", next(on(), at(DAY, 12) + 5), at(DAY, 12) + 5);
+        w = on();
+        w.answer(DRANK, at(DAY, 22), DAY, 22);
+        check("next: none after 11 PM", next(w, at(DAY, 22)), -1L);
+        check("next: a look at night plans nothing for the morning", next(on(), at(DAY, 1)), -1L);
+        check("next: off", next(new WaterLog(), at(DAY, 12)), -1L);
+        w = on();
+        for (int i = 0; i < 8; i++) w.drink(at(DAY, 9), DAY);
+        check("next: none once the goal is met", next(w, at(DAY, 12)), -1L);
+        w = on();
+        w.due(at(DAY, 12), DAY, 12);
+        check("next: none while a question waits", next(w, at(DAY, 12)), -1L);
+        w = answered(13, 0, 6, DAY - 7);
+        for (int i = 0; i < 6; i++) w.answer(AWAY, 0, DAY - 7, 14);
+        w.answer(AWAY, 0, DAY - 1, 13);
+        w.answer(AWAY, 0, DAY - 1, 14);
+        w.answer(AWAY, at(DAY, 12) + 45 * MIN, DAY, 12);
+        check("next: skips the hours away", next(w, at(DAY, 12) + 45 * MIN), at(DAY, 15));
 
         // ---- no way out by waiting
         w = answered(15, 5, 0, DAY);

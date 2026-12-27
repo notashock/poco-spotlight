@@ -41,7 +41,9 @@ final class WaterSound {
             return;
         }
         tone.setAudioAttributes(AS_NOTIFICATION);
-        repeat(ctx, SystemClock.elapsedRealtime() + RING_MS);
+        tone.play(); // the screen may still be waking up
+        long end = SystemClock.elapsedRealtime() + RING_MS;
+        MAIN.postDelayed(() -> repeat(ctx, end), REPEAT_MS);
     }
 
     private static void repeat(Context ctx, long end) {

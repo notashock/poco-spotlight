@@ -45,7 +45,7 @@ import java.util.List;
 
 /**
  * The water reminder: a full-screen block that only an answer removes. It is checked when the phone is unlocked,
- * so it never wakes the phone. Main thread only. Needs the accessibility service, whose windows stay on top of
+ * and an alarm (WaterAlarm) wakes a locked phone when a drink is due. Main thread only. Needs the accessibility service, whose windows stay on top of
  * every app; calls, ringing alarms and the emergency dialer still come through (BlockRules).
  */
 public final class WaterGate {
@@ -53,6 +53,7 @@ public final class WaterGate {
     private static final String PREFS = "spotlight_prefs";
     static final String KEY = "water_log";
     private static final String TAG = "Water";
+    private static final long BUSY_MS = 10 * 60_000L; // an alarm that finds the phone in use tries again after this
     private static final long TICK_MS = 500L; // only while the block is up and the screen is on
 
     private static WaterGate active;
@@ -70,6 +71,7 @@ public final class WaterGate {
 
     public static void save(Context ctx, WaterLog w) {
         prefs(ctx).edit().putString(KEY, w.encode()).apply();
+        WaterAlarm.plan(ctx, w);
     }
 
     public static boolean canSeeCalls(Context ctx) {
@@ -100,13 +102,17 @@ public final class WaterGate {
     /** The accessibility service started, which also happens after a phone restart or a crash. */
     public static void attach(Context accessibilityService) {
         service = accessibilityService;
-        KeyguardManager km = service.getSystemService(KeyguardManager.class);
-        PowerManager pm = service.getSystemService(PowerManager.class);
-        if (pm != null && pm.isInteractive() && km != null && !km.isKeyguardLocked()) check();
+        if (inUse(service)) check();
+        else WaterAlarm.plan(service, load(service));
+    }
+
+    private static boolean inUse(Context ctx) {
+        return ctx.getSystemService(PowerManager.class).isInteractive() && !ctx.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
     public static void detach() {
         if (active != null) active.close();
+        if (service != null) WaterAlarm.cancel(service);
         service = null;
     }
 
@@ -122,13 +128,28 @@ public final class WaterGate {
         Context ctx = service;
         if (ctx == null || active != null || !canSeeCalls(ctx)) return; // blind to calls: never risk covering one
         WaterLog w = load(ctx);
-        if (!w.enabled || !w.due(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour())) return;
+        if (!w.enabled || !w.due(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour())) {
+            WaterAlarm.plan(ctx, w);
+            return;
+        }
         save(ctx, w); // the question is now pending: locking the phone doesn't clear it
         active = new WaterGate(ctx, w);
         active.tick.run();
     }
 
-    // ---------------------------------------------------------------- one block, from unlock to answer or screen off
+    /** A drink is due. Wakes a locked phone; somebody who is using it, or is in a call, is not interrupted. */
+    static void onAlarm() {
+        Context ctx = service;
+        if (ctx == null || active != null) return;
+        if (inUse(ctx) || callOrAlarm(ctx)) {
+            WaterAlarm.set(ctx, System.currentTimeMillis() + BUSY_MS);
+            return;
+        }
+        check();
+        if (active != null) active.wakeScreen();
+    }
+
+    // ---------------------------------------------------------------- one block, until an answer or screen off
 
     private final Context ctx;
     private final WindowManager wm;
@@ -136,6 +157,7 @@ public final class WaterGate {
     private final BlockRules rules = new BlockRules();
     private final View view;
     private boolean shown;
+    private PowerManager.WakeLock screen; // keeps it on while the reminder may ring
     private WaterLog sound; // its ring and vibration start once, when the block first shows
 
     private final Runnable tick = new Runnable() {
@@ -178,7 +200,15 @@ public final class WaterGate {
         active = null;
         main.removeCallbacks(tick);
         show(false);
+        if (screen != null && screen.isHeld()) screen.release();
         ctx.unregisterReceiver(screenOff);
+    }
+
+    @SuppressWarnings("deprecation") // the only way to wake the screen without an activity
+    private void wakeScreen() {
+        screen = ctx.getSystemService(PowerManager.class).newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP, "water:reminder");
+        screen.acquire(WaterSound.RING_MS);
     }
 
     private void show(boolean on) {

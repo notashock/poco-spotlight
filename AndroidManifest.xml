@@ -26,6 +26,12 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- The water reminder turns the screen on at the time a drink is due (water/WaterAlarm). -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.TURN_SCREEN_ON" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Only for updating Spotlight itself from its GitHub releases (update/AppUpdater). -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -208,6 +214,10 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/away_compare_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".water.WaterAlarm"
+            android:exported="false" />
 
         <receiver
             android:name=".WidgetTimer"
