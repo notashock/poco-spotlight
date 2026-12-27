@@ -165,7 +165,7 @@
 
         <ImageView
             android:id="@+id/clock_media_prev"
-            android:layout_width="40dp"
+            android:layout_width="48dp"
             android:layout_height="40dp"
             android:contentDescription="Previous track"
             android:padding="7dp"
@@ -181,7 +181,7 @@
             android:tint="@color/widget_text" />
         <ImageView
             android:id="@+id/clock_media_next"
-            android:layout_width="40dp"
+            android:layout_width="48dp"
             android:layout_height="40dp"
             android:contentDescription="Next track"
             android:padding="7dp"

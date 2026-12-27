@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Clock, 4x2 and larger: dial and digits, with the mic, the greeting, and the date or the track. -->
+<!-- Clock, 4x2 and larger: dial and digits, with the mic, the greeting, and the date or, below 300 dp wide, the
+     track with play / pause. Wider, widget_clock_tall_media takes over while music plays. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
@@ -155,30 +156,12 @@
             </LinearLayout>
 
             <ImageView
-                android:id="@+id/clock_media_prev"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:contentDescription="Previous track"
-                android:padding="6dp"
-                android:src="@drawable/ic_media_prev"
-                android:tint="@color/widget_text" />
-
-            <ImageView
                 android:id="@+id/clock_media_play"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
                 android:contentDescription="Play or pause"
                 android:padding="6dp"
                 android:src="@drawable/ic_media_pause"
-                android:tint="@color/widget_text" />
-
-            <ImageView
-                android:id="@+id/clock_media_next"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
-                android:contentDescription="Next track"
-                android:padding="6dp"
-                android:src="@drawable/ic_media_next"
                 android:tint="@color/widget_text" />
         </LinearLayout>
     </LinearLayout>

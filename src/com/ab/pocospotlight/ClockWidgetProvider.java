@@ -61,6 +61,8 @@ public class ClockWidgetProvider extends AppWidgetProvider {
     private static final int SMALL_ROW_MIN_DP = 140;
     /** From this size (dp), about 5x2, the dial-and-digits layout has room for large text. */
     private static final int ROOMY_MIN_WIDTH_DP = 330, ROOMY_MIN_HEIGHT_DP = 150;
+    /** Below this height (dp) the date gives way while music plays, so the buttons keep a tall enough row. */
+    private static final int MEDIA_DATE_MIN_HEIGHT_DP = 160;
     private static final int KEY_PREV = 1, KEY_TOGGLE = 2, KEY_NEXT = 3;
     // shortcut: a paused player stays on the widget until the next refresh after this; add an alarm if it lingers.
     private static final long PAUSED_KEEP_MS = 10 * 60_000L;
@@ -172,11 +174,13 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         int[] dp = WidgetSize.dp(options);
         boolean low = size == WidgetSize.WIDE_TALL && dp[1] < WidgetSize.FULL_HEIGHT_MIN_DP;
         boolean roomy = size == WidgetSize.WIDE_TALL && dp[0] >= ROOMY_MIN_WIDTH_DP && dp[1] >= ROOMY_MIN_HEIGHT_DP;
+        // Wide enough for all three buttons: they get a row of their own.
+        boolean mediaRow = show && size == WidgetSize.WIDE_TALL && dp[0] >= ALL_CONTROLS_MIN_DP;
         int layout;
         switch (size) {
             case SMALL: layout = R.layout.widget_clock_small; break;
             case SQUARE: layout = R.layout.widget_clock_square; break;
-            case WIDE_TALL: layout = R.layout.widget_clock_tall; break;
+            case WIDE_TALL: layout = mediaRow ? R.layout.widget_clock_tall_media : R.layout.widget_clock_tall; break;
             default: layout = R.layout.widget_clock;
         }
         RemoteViews views = new RemoteViews(ctx.getPackageName(), layout);
@@ -195,8 +199,7 @@ public class ClockWidgetProvider extends AppWidgetProvider {
         if (size == WidgetSize.WIDE_TALL) {
             views.setTextViewTextSize(R.id.clock_date, TypedValue.COMPLEX_UNIT_SP, roomy ? 16 : 13);
             views.setTextViewTextSize(R.id.clock_greeting, TypedValue.COMPLEX_UNIT_SP, roomy ? 17 : 14);
-            views.setViewVisibility(R.id.clock_date, show && !roomy ? View.GONE : View.VISIBLE); // the track takes its place
-            views.setTextViewTextSize(R.id.clock_media_title, TypedValue.COMPLEX_UNIT_SP, roomy ? 14 : 12);
+            views.setViewVisibility(R.id.clock_date, show && dp[1] < MEDIA_DATE_MIN_HEIGHT_DP ? View.GONE : View.VISIBLE);
         }
         showWater(views, size, dp, greeting, water, show);
         views.setViewVisibility(R.id.clock_ampm, tightPill ? View.GONE : View.VISIBLE);
@@ -217,6 +220,10 @@ public class ClockWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.clock_media_prev, mediaIntent(ctx, KEY_PREV));
             views.setOnClickPendingIntent(R.id.clock_media_play, mediaIntent(ctx, KEY_TOGGLE));
             views.setOnClickPendingIntent(R.id.clock_media_next, mediaIntent(ctx, KEY_NEXT));
+            // The 5x2 layout has larger tap areas around the icons.
+            views.setOnClickPendingIntent(R.id.clock_media_prev_area, mediaIntent(ctx, KEY_PREV));
+            views.setOnClickPendingIntent(R.id.clock_media_play_area, mediaIntent(ctx, KEY_TOGGLE));
+            views.setOnClickPendingIntent(R.id.clock_media_next_area, mediaIntent(ctx, KEY_NEXT));
             if (player != null) views.setOnClickPendingIntent(R.id.clock_media_text, player);
         }
         return views;
