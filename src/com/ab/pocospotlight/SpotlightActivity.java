@@ -74,6 +74,8 @@ public class SpotlightActivity extends Activity {
     public static final String EXTRA_DEFER_KEYBOARD = "com.ab.pocospotlight.EXTRA_DEFER_KEYBOARD";
     public static final String EXTRA_ORIGIN_X = "com.ab.pocospotlight.EXTRA_ORIGIN_X";
     public static final String EXTRA_ORIGIN_Y = "com.ab.pocospotlight.EXTRA_ORIGIN_Y";
+    /** Uptime of the Quickball tap, so the log can say how long the first frame took. */
+    public static final String EXTRA_TAPPED_AT = "com.ab.pocospotlight.EXTRA_TAPPED_AT";
     public static final String EXTRA_UNLOCK_URI = "com.ab.pocospotlight.EXTRA_UNLOCK_URI";
     private static final String PREFS_NAME = SearchMemory.PREFS_NAME;
 
@@ -231,13 +233,15 @@ public class SpotlightActivity extends Activity {
     private void ensurePortraitMode() {
         // The lock is an extra overlay window (2 binder calls); only needed when the app behind is landscape.
         if (isCurrentlyLandscape()) QuickballService.acquirePortraitLock(this);
+        if (portraitRequested) return; // it stays set; reading it back is a system call on every open
         try {
-            if (getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-            }
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            portraitRequested = true;
         } catch (Exception ignored) {
         }
     }
+
+    private boolean portraitRequested;
 
     private boolean isCurrentlyLandscape() {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
@@ -298,29 +302,46 @@ public class SpotlightActivity extends Activity {
             if (searchInput != null && searchInput.length() > 0) searchInput.setText("");
             startSearchPortraitAware(null);
         }
-        nowPlaying.resume();
         ensurePortraitMode();
+        if (opening) {
+            // The card changes the layout, so while music plays it has to be there from the first frame.
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null && am.isMusicActive()) nowPlaying.resume();
+            refreshAfterOpening = true; // the rest waits until the opening animation is over
+        } else {
+            refreshInFront();
+            // Locked with search still open: redraw, so rows the lock screen hides are not left from before.
+            // (An opening search has just drawn its rows for the lock state.)
+            if (SearchRanker.isLocked(this)) onQueryChanged(currentQuery);
+        }
+        if (!waitingForPortrait) {
+            focusKeyboard();
+        }
+    }
+
+    /** What an open search keeps up to date. None of it is needed for the first frame: mostly system calls. */
+    private void refreshInFront() {
+        refreshAfterOpening = false;
+        nowPlaying.resume();
         updatePermissionBanners();
         // Accessibility service also writes recent_items; reload so its entries show and aren't overwritten.
         SearchMemory.reloadRecents(this);
         SearchIndex.dropResults();
-        // Locked with search still open: redraw, so rows the lock screen hides are not left from before.
-        if (SearchRanker.isLocked(this)) onQueryChanged(currentQuery);
         if (SearchIndex.snap().contacts == null) {
             IO_EXECUTOR.execute(() -> SearchIndex.buildMissing(getApplicationContext()));
         }
         final Context usageCtx = getApplicationContext();
         IO_EXECUTOR.execute(() -> UsageHistory.refreshIfDue(usageCtx)); // cheap unless 6 h old or just granted
         SearchIndex.refreshAppsIfChanged(this, () -> onQueryChanged(currentQuery));
-        if (!waitingForPortrait) {
-            focusKeyboard();
-        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         mainHandler.removeCallbacks(portraitFallbackRunnable);
+        mainHandler.removeCallbacks(openingDone);
+        opening = false;
+        refreshAfterOpening = false;
         QuickballService.releasePortraitLock();
         nowPlaying.pause();
     }
@@ -393,8 +414,8 @@ public class SpotlightActivity extends Activity {
             imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
         }
         float offsetY = 20f * getResources().getDisplayMetrics().density;
+        stopPanelAnimations();
         animateDimTo(0, 90);
-        spotlightPanel.animate().cancel();
         spotlightPanel.animate()
                 .alpha(0f)
                 .scaleX(0.94f)
@@ -434,6 +455,9 @@ public class SpotlightActivity extends Activity {
             android.graphics.Insets bars = insets.getInsets(
                     android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
             android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+            // Closing hides the keyboard too. Following it would lay out every row again during the closing
+            // animation, for a panel that is on its way out; the next open applies the insets.
+            if (isClosing) return insets;
             // Always the end state; while the keyboard animates, translation covers the difference.
             v.setPadding(v.getPaddingLeft(), baseTop + bars.top, v.getPaddingRight(),
                     baseBottom + Math.max(ime.bottom, bars.bottom));
@@ -446,7 +470,7 @@ public class SpotlightActivity extends Activity {
 
             @Override
             public void onPrepare(android.view.WindowInsetsAnimation animation) {
-                if ((animation.getTypeMask() & android.view.WindowInsets.Type.ime()) == 0) return;
+                if (isClosing || (animation.getTypeMask() & android.view.WindowInsets.Type.ime()) == 0) return;
                 imeAnimating = true;
                 startPad = root.getPaddingBottom();
             }
@@ -465,7 +489,7 @@ public class SpotlightActivity extends Activity {
             @Override
             public android.view.WindowInsets onProgress(android.view.WindowInsets insets,
                                                         java.util.List<android.view.WindowInsetsAnimation> running) {
-                if (!imeAnimating) return insets;
+                if (!imeAnimating || isClosing) return insets;
                 for (android.view.WindowInsetsAnimation a : running) {
                     if ((a.getTypeMask() & android.view.WindowInsets.Type.ime()) != 0) {
                         root.setTranslationY(offset * (1f - a.getInterpolatedFraction()));
@@ -479,7 +503,7 @@ public class SpotlightActivity extends Activity {
             public void onEnd(android.view.WindowInsetsAnimation animation) {
                 if ((animation.getTypeMask() & android.view.WindowInsets.Type.ime()) == 0) return;
                 imeAnimating = false;
-                root.setTranslationY(0f);
+                if (!isClosing) root.setTranslationY(0f);
             }
         });
     }
@@ -523,7 +547,7 @@ public class SpotlightActivity extends Activity {
                     cancel.setAction(MotionEvent.ACTION_CANCEL);
                     super.dispatchTouchEvent(cancel); // children stop tracking (no row click, no list scroll)
                     cancel.recycle();
-                    spotlightPanel.animate().cancel();
+                    stopPanelAnimations();
                     spotlightPanel.setLayerType(View.LAYER_TYPE_HARDWARE, null); // cheap alpha while dragging
                     dy = ev.getRawY() - swipeStartY;
                 }
@@ -630,48 +654,95 @@ public class SpotlightActivity extends Activity {
         dimAnimator.start();
     }
 
+    // ---- Opening: only what the first frame needs runs before it, the rest once the panel has settled ----
+    private boolean opening;             // from the open request until the panel has settled
+    private boolean refreshAfterOpening; // onResume left its refreshInFront() to openingDone
+    private android.animation.ObjectAnimator fadeIn;
+    private android.view.ViewTreeObserver.OnPreDrawListener firstFrame;
+    private final Runnable openingDone = () -> {
+        opening = false;
+        if (refreshAfterOpening) refreshInFront();
+    };
+
+    /** Stops whatever moves the panel, and takes off what a swipe left on it: its dim listener and GPU layer. */
+    private void stopPanelAnimations() {
+        if (firstFrame != null) {
+            spotlightPanel.getViewTreeObserver().removeOnPreDrawListener(firstFrame);
+            firstFrame = null;
+        }
+        if (fadeIn != null) fadeIn.cancel();
+        spotlightPanel.animate().cancel();
+        spotlightPanel.animate().setUpdateListener(null);
+        spotlightPanel.setLayerType(View.LAYER_TYPE_NONE, null);
+    }
+
     private void playFastPopIn(Intent intent) {
         if (spotlightBackdrop == null || spotlightPanel == null) return;
         final float originX = intent != null ? intent.getFloatExtra(EXTRA_ORIGIN_X, Float.NaN) : Float.NaN;
         final float originY = intent != null ? intent.getFloatExtra(EXTRA_ORIGIN_Y, Float.NaN) : Float.NaN;
-        final boolean fromQuickball = !Float.isNaN(originX) && !Float.isNaN(originY);
-        final float offsetY = 20f * getResources().getDisplayMetrics().density;
-        final long duration = fromQuickball ? 260 : 150;
-        spotlightPanel.animate().cancel();
-        spotlightPanel.setAlpha(0f); // hidden until the first post, so no frame of the old state shows
-        animateDimTo(DIM_ALPHA, duration);
-        spotlightPanel.post(() -> {
-            int w = spotlightPanel.getWidth();
-            int h = spotlightPanel.getHeight();
-            if (fromQuickball) {
-                // Grow out of the Quickball: pivot at its on-screen position, clamped into the panel.
-                int[] loc = new int[2];
-                spotlightPanel.getLocationOnScreen(loc);
-                spotlightPanel.setPivotX(Math.max(0f, Math.min(w, originX - loc[0])));
-                spotlightPanel.setPivotY(Math.max(0f, Math.min(h, originY - loc[1])));
-                spotlightPanel.setScaleX(0.5f);
-                spotlightPanel.setScaleY(0.5f);
-                spotlightPanel.setTranslationY(0f);
-            } else {
-                spotlightPanel.setPivotX(w * 0.5f);
-                spotlightPanel.setPivotY(h);
-                spotlightPanel.setScaleX(0.94f);
-                spotlightPanel.setScaleY(0.92f);
-                spotlightPanel.setTranslationY(offsetY);
+        final long tappedAt = intent != null ? intent.getLongExtra(EXTRA_TAPPED_AT, 0) : 0;
+        stopPanelAnimations();
+        mainHandler.removeCallbacks(openingDone);
+        opening = true;
+        spotlightPanel.setAlpha(0f); // hidden until it has been laid out, so no frame of the old state shows
+        // Closing ignored the keyboard leaving (see setupKeyboardGlide): catch up before the first frame.
+        spotlightBackdrop.setTranslationY(0f);
+        spotlightBackdrop.requestApplyInsets();
+        // Started when the first frame is laid out: that frame is the slow one, and an animation clock already
+        // running during it would skip the start of the motion.
+        firstFrame = () -> {
+            spotlightPanel.getViewTreeObserver().removeOnPreDrawListener(firstFrame);
+            firstFrame = null;
+            startPopIn(originX, originY);
+            if (tappedAt > 0) {
+                android.util.Log.i("SpotlightOpen", "first frame "
+                        + (android.os.SystemClock.uptimeMillis() - tappedAt) + " ms after the Quickball tap");
             }
-            spotlightPanel.setAlpha(0f);
-            // Fade done in the first part, so the shape is solid while it settles.
-            android.animation.ObjectAnimator.ofFloat(spotlightPanel, View.ALPHA, 0f, 1f)
-                    .setDuration(duration * 2 / 5).start();
-            spotlightPanel.animate()
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .translationY(0f)
-                    .setDuration(duration)
-                    .setInterpolator(new android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f)) // emphasized decelerate
-                    .withLayer() // GPU layer: rows aren't redrawn every frame
-                    .start();
-        });
+            return true;
+        };
+        spotlightPanel.getViewTreeObserver().addOnPreDrawListener(firstFrame);
+        spotlightPanel.invalidate();
+    }
+
+    private void startPopIn(float originX, float originY) {
+        final boolean fromQuickball = !Float.isNaN(originX) && !Float.isNaN(originY);
+        final long duration = fromQuickball ? 180 : 130;
+        int w = spotlightPanel.getWidth();
+        int h = spotlightPanel.getHeight();
+        if (fromQuickball) {
+            // Grow out of the Quickball: pivot at its on-screen position, clamped into the panel.
+            spotlightPanel.setScaleX(1f); // the position below is read with the scale applied
+            spotlightPanel.setScaleY(1f);
+            spotlightPanel.setTranslationY(0f);
+            int[] loc = new int[2];
+            spotlightPanel.getLocationOnScreen(loc);
+            spotlightPanel.setPivotX(Math.max(0f, Math.min(w, originX - loc[0])));
+            spotlightPanel.setPivotY(Math.max(0f, Math.min(h, originY - loc[1])));
+            spotlightPanel.setScaleX(0.7f);
+            spotlightPanel.setScaleY(0.7f);
+        } else {
+            spotlightPanel.setPivotX(w * 0.5f);
+            spotlightPanel.setPivotY(h);
+            spotlightPanel.setScaleX(0.94f);
+            spotlightPanel.setScaleY(0.92f);
+            spotlightPanel.setTranslationY(20f * getResources().getDisplayMetrics().density);
+        }
+        animateDimTo(DIM_ALPHA, duration);
+        // Partly visible in this very frame: from 0, the first two frames would be drawn with nothing to see.
+        // The fade is done in the first part, so the shape is solid while it settles.
+        spotlightPanel.setAlpha(0.4f);
+        fadeIn = android.animation.ObjectAnimator.ofFloat(spotlightPanel, View.ALPHA, 0.4f, 1f);
+        fadeIn.setDuration(duration * 2 / 5).start();
+        spotlightPanel.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .translationY(0f)
+                .setDuration(duration)
+                .setInterpolator(new android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f)) // emphasized decelerate
+                .withLayer() // GPU layer: rows aren't redrawn every frame
+                .start();
+        // A delay, not the animation's end action: that is skipped when a swipe cancels the animation.
+        mainHandler.postDelayed(openingDone, duration + 40);
     }
 
     private void toggleVoiceSearch() {
@@ -796,7 +867,8 @@ public class SpotlightActivity extends Activity {
             btnMic.setAlpha(listening ? 1.0f : 0.85f);
         }
         if (searchInput != null) {
-            searchInput.setHint(listening ? "Listening (on-device)..." : DEFAULT_HINT);
+            String hint = listening ? "Listening (on-device)..." : DEFAULT_HINT;
+            if (!hint.contentEquals(searchInput.getHint())) searchInput.setHint(hint); // setting it lays out again
         }
     }
 
@@ -875,6 +947,7 @@ public class SpotlightActivity extends Activity {
     private void focusKeyboard() {
         if (keyboardDeferred) return;
         searchInput.requestFocus();
+        if (!searchInput.hasWindowFocus()) return; // refused until then; onWindowFocusChanged asks again
         searchInput.post(() -> {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null) {
@@ -1535,6 +1608,24 @@ public class SpotlightActivity extends Activity {
         });
     }
 
+    /** The icon a row draws from an app or carries itself; null for rows with a drawable resource. */
+    private static Drawable appIcon(Context ctx, SearchItem item) {
+        if (item.icon != null || item.appPackage == null || item.appPackage.isEmpty()) return item.icon;
+        // Per-activity icon for apps, so Phone and Contacts (same package) look different.
+        boolean app = "App".equals(item.badge) || "Suggested".equals(item.badge);
+        return IconCache.SEARCH.get(ctx.getPackageManager(), item.appPackage,
+                app && item.intent != null ? item.intent.getComponent() : null);
+    }
+
+    /** Background thread. Loads the icons the empty search is about to show, so drawing its rows doesn't. */
+    static void warmIcons(Context ctx) {
+        try {
+            for (SearchItem item : SearchRanker.emptySuggestions(ctx)) appIcon(ctx, item);
+        } catch (Throwable t) {
+            DebugLog.e("search", "icon warm-up failed", t);
+        }
+    }
+
     private final class ResultAdapter extends BaseAdapter {
         private final Drawable fallbackIcon = getDrawable(R.drawable.ic_search);
 
@@ -1554,12 +1645,7 @@ public class SpotlightActivity extends Activity {
                 v = LayoutInflater.from(SpotlightActivity.this).inflate(R.layout.item_result, parent, false);
             }
             SearchItem item = displayedResults.get(position);
-            Drawable icon = item.icon;
-            if (icon == null && item.appPackage != null && !item.appPackage.isEmpty()) {
-                // Per-activity icon for apps, so Phone and Contacts (same package) look different.
-                android.content.ComponentName cn = (("App".equals(item.badge) || "Suggested".equals(item.badge)) && item.intent != null) ? item.intent.getComponent() : null;
-                icon = IconCache.SEARCH.get(getPackageManager(), item.appPackage, cn);
-            }
+            Drawable icon = appIcon(SpotlightActivity.this, item);
             if (icon == null && item.iconResId != 0) {
                 icon = getDrawable(item.iconResId);
             }

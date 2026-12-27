@@ -33,6 +33,8 @@ public final class IconCache {
         return icon;
     }
 
+    public boolean isEmpty() { return icons.size() == 0; }
+
     /** Uncached. Prefers the launcher entry's own icon: apps that switch icons change that, not the app's icon. */
     public static Drawable load(PackageManager pm, String pkg, ComponentName activity) {
         if (activity != null) {
