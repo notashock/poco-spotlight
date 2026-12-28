@@ -45,7 +45,7 @@ import java.util.List;
 
 /**
  * The water reminder: a full-screen block that only an answer removes. An alarm (WaterAlarm) shows it when a drink is
- * due, on a locked phone or over the app in use, and an unanswered one comes back at the next unlock. Main thread only.
+ * due, on a locked phone or over the app in use, and an unanswered one comes back when the screen turns on. Main thread only.
  * Needs the accessibility service, whose windows stay on top of every app; calls, ringing alarms and the emergency
  * dialer still come through (BlockRules).
  */
@@ -53,6 +53,8 @@ public final class WaterGate {
 
     private static final String PREFS = "spotlight_prefs";
     static final String KEY = "water_log";
+    static final String NOT_EMPTY = "It wasn't empty, I drank";
+    private static final String UNDO_TO = "water_undo_to", UNDO_FROM = "water_undo_from"; // the log before and after the latest entry
     private static final String TAG = "Water";
     private static final long BUSY_MS = 10 * 60_000L; // a reminder that falls in a call tries again after this
     private static final long SETTLE_MS = 1000L; // a tap this soon was meant for the app that the block just covered
@@ -61,11 +63,16 @@ public final class WaterGate {
     private static WaterGate active;
     private static Context service; // the accessibility service while it runs
 
-    /** Back on before the phone locked itself: no unlock follows that would bring the question back. */
+    /**
+     * An unanswered question comes back over the lock screen, without ringing again: the screen also turns on for
+     * notifications. Back on before the phone locked itself counts as an unlock, because none follows.
+     */
     private static final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            if (inUse(c)) check();
+            boolean unlocked = inUse(c);
+            if (!unlocked && !load(c).waiting(LocalDate.now().toEpochDay())) return;
+            check(unlocked);
         }
     };
 
@@ -84,6 +91,25 @@ public final class WaterGate {
         WaterAlarm.plan(ctx, w);
     }
 
+    /** Saves a drink, a refill or an answer so that undo() can take it back. */
+    static void saveLogged(Context ctx, String before, WaterLog w) {
+        prefs(ctx).edit().putString(UNDO_TO, before).putString(UNDO_FROM, w.encode()).apply();
+        save(ctx, w);
+    }
+
+    /** Only while nothing else has changed since, so that undoing never loses a setting or a newer question. */
+    static boolean canUndo(Context ctx) {
+        String from = prefs(ctx).getString(UNDO_FROM, null);
+        return from != null && from.equals(prefs(ctx).getString(KEY, null));
+    }
+
+    static void undo(Context ctx) {
+        if (!canUndo(ctx)) return;
+        WaterLog w = WaterLog.decode(prefs(ctx).getString(UNDO_TO, null));
+        prefs(ctx).edit().remove(UNDO_TO).remove(UNDO_FROM).apply();
+        save(ctx, w);
+    }
+
     public static boolean canSeeCalls(Context ctx) {
         return ctx.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED;
     }
@@ -91,12 +117,20 @@ public final class WaterGate {
     /** Logs one drink without opening anything. Returns the message for the user. */
     public static String logDrink(Context ctx) {
         WaterLog w = load(ctx);
+        String before = w.encode();
         long day = LocalDate.now().toEpochDay();
         int ml = w.drinkMl();
-        w.logDrink(System.currentTimeMillis(), day, LocalTime.now().getHour());
-        save(ctx, w);
+        WaterLog.Logged result = w.logDrink(System.currentTimeMillis(), day, LocalTime.now().getHour(), false);
+        if (result != WaterLog.Logged.COUNTED) return refusal(w, result);
+        saveLogged(ctx, before, w);
         return "Logged " + WaterLog.amount(ml) + ". " + WaterLog.amount(w.ml(day)) + " of " + WaterLog.amount(w.goalMl) + " today."
                 + (w.needsRefill() ? " Time to refill." : "");
+    }
+
+    /** Why a drink was not logged. */
+    static String refusal(WaterLog w, WaterLog.Logged result) {
+        return result == WaterLog.Logged.REPEATED ? "You logged a drink less than a minute ago, so this one is not counted."
+                : "Not logged: " + bottleName(w, w.using()) + " is empty. Log the refill first.";
     }
 
     /** "the bottle", or "the 500 ml bottle" if there are two. */
@@ -139,6 +173,10 @@ public final class WaterGate {
 
     /** Blocks the phone if a drink is due. Called when it is unlocked, and by the alarm. */
     public static void check() {
+        check(true);
+    }
+
+    private static void check(boolean mayRing) {
         Context ctx = service;
         if (ctx == null || active != null || !canSeeCalls(ctx)) return; // blind to calls: never risk covering one
         WaterLog w = load(ctx);
@@ -148,6 +186,7 @@ public final class WaterGate {
         }
         save(ctx, w); // the question is now pending: locking the phone doesn't clear it
         active = new WaterGate(ctx, w);
+        if (!mayRing) active.sound = null;
         active.tick.run();
     }
 
@@ -186,7 +225,7 @@ public final class WaterGate {
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent i) {
-            close(); // the next unlock brings it back
+            close(); // it comes back when the screen turns on
         }
     };
 
@@ -201,12 +240,13 @@ public final class WaterGate {
     private void answer(WaterLog.Answer a, int bottle, boolean picked) {
         if (active != this || SystemClock.elapsedRealtime() - shownAt < SETTLE_MS) return;
         WaterLog w = load(ctx);
+        String before = w.encode();
         long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
         int hour = LocalTime.now().getHour();
         if (picked) w.pickBottle(bottle, now, day, hour);
         else w.use(bottle);
         w.answer(a, now, day, hour);
-        save(ctx, w);
+        saveLogged(ctx, before, w);
         close();
     }
 
@@ -337,26 +377,36 @@ public final class WaterGate {
         col.addView(label(ctx, today + (empty ? "\n" + Character.toUpperCase(name.charAt(0)) + name.substring(1) + " should be empty by now."
                 : "\nAbout " + WaterLog.amount(w.leftMl()) + " left in " + name + "."), 16, text2, false));
         if (two) {
-            TextView other = label(ctx, "I'm using " + bottleName(w, 1 - using), 15, water, true);
-            other.setPadding(dp(ctx, 20), dp(ctx, 14), dp(ctx, 20), dp(ctx, 14));
-            other.setOnClickListener(v -> {
-                w.use(1 - using);
-                fill(col, w, true, onAnswer, emergency);
-            });
-            col.addView(other, new LinearLayout.LayoutParams(-2, -2));
+            TextView which = label(ctx, "Which bottle are you using?", 14, text2, false);
+            which.setPadding(0, dp(ctx, 24), 0, dp(ctx, 8));
+            col.addView(which);
+            LinearLayout toggle = new LinearLayout(ctx);
+            toggle.setBackground(pill(ctx, track));
+            toggle.setPadding(dp(ctx, 4), dp(ctx, 4), dp(ctx, 4), dp(ctx, 4));
+            for (int i = 0; i < w.bottles(); i++) {
+                int bottle = i;
+                boolean on = i == using;
+                TextView side = label(ctx, WaterLog.amount(w.bottleMl(i)), 17, on ? onAccent : text, true);
+                side.setPadding(0, dp(ctx, 12), 0, dp(ctx, 12));
+                if (on) side.setBackground(pill(ctx, water));
+                side.setSelected(on);
+                side.setContentDescription(bottleName(w, i) + (on ? ", in use" : ""));
+                side.setOnClickListener(v -> {
+                    w.use(bottle);
+                    fill(col, w, true, onAnswer, emergency);
+                });
+                toggle.addView(side, new LinearLayout.LayoutParams(0, -2, 1f));
+            }
+            col.addView(toggle, new LinearLayout.LayoutParams(-1, -2));
         }
 
         List<TextView> order = new ArrayList<>();
-        TextView drank = action(ctx, "I drank", empty ? track : water, empty ? text : onAccent);
+        TextView drank = action(ctx, empty ? NOT_EMPTY : "I drank", empty ? track : water, empty ? text : onAccent);
         drank.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.DRANK, using, picked));
         order.add(drank);
-        for (int i = 0; i < w.bottles(); i++) {
-            int which = i;
-            boolean first = empty && which == using;
-            TextView refilled = action(ctx, two ? "I refilled " + bottleName(w, which) : "I refilled it", first ? water : track, first ? onAccent : text);
-            refilled.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.REFILLED, which, true));
-            order.add(first ? 0 : order.size(), refilled);
-        }
+        TextView refilled = action(ctx, "I refilled it", empty ? water : track, empty ? onAccent : text);
+        refilled.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.REFILLED, using, true));
+        order.add(empty ? 0 : 1, refilled);
         TextView away = action(ctx, "I'm not near it", track, text);
         away.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.NOT_NEAR, using, picked));
         order.add(away);
@@ -377,11 +427,15 @@ public final class WaterGate {
     private static TextView action(Context ctx, String s, int fill, int color) {
         TextView t = label(ctx, s, 17, color, true);
         t.setPadding(dp(ctx, 16), dp(ctx, 16), dp(ctx, 16), dp(ctx, 16));
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf(ctx.getColor(R.color.sp_fg_22)), pill(ctx, fill), null));
+        return t;
+    }
+
+    private static GradientDrawable pill(Context ctx, int fill) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(fill);
         bg.setCornerRadius(dp(ctx, 28));
-        t.setBackground(new RippleDrawable(ColorStateList.valueOf(ctx.getColor(R.color.sp_fg_22)), bg, null));
-        return t;
+        return bg;
     }
 
     private static TextView label(Context ctx, String s, float sp, int color, boolean medium) {

@@ -29,6 +29,7 @@ public final class WaterLog {
     static final int RETRY_DAYS = 8;         // a quiet hour is asked again this often, in case the routine changed. Not 7: each try is another weekday
     static final int RETRY_SLOT_DAYS = 28;   // the same for one weekday, when the hour is fine on other days
     static final long PAUSE_MS = 30 * 60_000L; // after "Not near it" and "Refilled"
+    static final long REPEAT_MS = 60_000L; // a drink logged this soon after another one is the same drink
     private static final long MIN_GAP_MS = 45 * 60_000L, MAX_GAP_MS = 180 * 60_000L;
     private static final int SLOT_CAP = 6;   // past this many answers both counts are halved: old habits fade
     private static final int KEEP_DAYS = 30;
@@ -44,6 +45,8 @@ public final class WaterLog {
     public static final int MIN_BOTTLE_ML = 100, MAX_BOTTLE_ML = 5000;
 
     public enum Answer { DRANK, REFILLED, NOT_NEAR }
+
+    public enum Logged { COUNTED, REPEATED, EMPTY }
 
     public boolean enabled;
     public boolean ring, vibrate; // when the block appears
@@ -83,6 +86,11 @@ public final class WaterLog {
         if (pendingDay != day && !newQuestion(now, day, hour)) return false;
         pendingDay = day;
         return true;
+    }
+
+    /** Whether a question of today was asked and not answered yet. */
+    public boolean waiting(long day) {
+        return enabled && pendingDay == day;
     }
 
     /**
@@ -194,10 +202,18 @@ public final class WaterLog {
         askedDay[s] = day;
     }
 
-    /** A drink that the user logged without being asked. */
-    public void logDrink(long now, long day, int hour) {
+    /**
+     * A drink that the user logged without being asked. Only COUNTED changes anything.
+     *
+     * @param notEmpty the user says that there was water left in a bottle that should be empty. Without this way
+     *                 around the estimate, a bottle could never turn out to last longer than expected.
+     */
+    public Logged logDrink(long now, long day, int hour, boolean notEmpty) {
+        if (now >= lastDrinkAt && now - lastDrinkAt < REPEAT_MS) return Logged.REPEATED;
+        if (needsRefill() && !notEmpty) return Logged.EMPTY;
         drink(now, day);
         logged(day, hour);
+        return Logged.COUNTED;
     }
 
     /** A refill that the user logged without being asked. */

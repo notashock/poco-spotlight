@@ -131,6 +131,7 @@ public class WaterLogTest {
         w = on();
         w.due(at(DAY, 12), DAY, 12);
         check("next: none while a question waits", next(w, at(DAY, 12)), -1L);
+        check("it waits", w.waiting(DAY) + " " + w.waiting(DAY + 1) + " " + on().waiting(DAY), "true false false");
         w = answered(13, 0, 6, DAY - 7);
         for (int i = 0; i < 6; i++) w.answer(AWAY, 0, DAY - 7, 14);
         w.answer(AWAY, 0, DAY - 1, 13);
@@ -186,31 +187,36 @@ public class WaterLogTest {
         for (int i = 0; i < 20; i++) w.answer(DRANK, 0, DAY, 13);
         check("a new routine wins over an old one", w.recommended(DAY, 13), true);
         w = on();
-        w.logDrink(NOON, DAY, 13);
+        w.logDrink(NOON, DAY, 13, false);
         check("a drink logged by hand counts as near", w.nearPercent(DAY, 13), 78);
-        w.logDrink(NOON, DAY, 13);
+        check("a repeated tap is not another drink", w.logDrink(NOON + 59_999, DAY, 13, false) + " " + w.ml(DAY), "REPEATED 250");
+        check("and does not move the next reminder", w.lastDrinkAt, NOON);
+        check("a minute later it is one", w.logDrink(NOON + MIN, DAY, 13, false), WaterLog.Logged.COUNTED);
         w = WaterLog.decode(w.encode());
         w.logRefill(NOON, DAY, 13);
         check("once per hour, also after a restart", w.learnedFrom() + " " + w.nearPercent(DAY, 13), "1 78");
         check("but each drink is counted", w.ml(DAY), 500);
         w.logRefill(NOON, DAY, 14);
-        w.logDrink(NOON, DAY + 7, 13);
+        w.logDrink(NOON + 5 * MIN, DAY + 7, 13, false);
         check("another hour and another week count", w.learnedFrom(), 3);
         check("it was no reminder", w.recent()[1], 0);
-        w.logDrink(NOON, DAY, 3);
+        w.logDrink(NOON + HOUR, DAY, 3, false);
         check("nothing to learn at night", w.learnedFrom(), 3);
+        w = on();
+        w.answer(DRANK, NOON, DAY, 13);
+        check("nor is a log right after the answer", w.logDrink(NOON + MIN / 2, DAY, 13, false), WaterLog.Logged.REPEATED);
         w = on();
         w.answer(DRANK, NOON, DAY, 13);
         w.logRefill(NOON, DAY, 13);
         check("a refill right after the answer is the same visit", w.learnedFrom(), 1);
         w = on();
         w.answer(AWAY, NOON, DAY, 13);
-        w.logDrink(NOON, DAY, 13);
+        w.logDrink(NOON, DAY, 13, false);
         check("back at the bottle after being away: both count", w.learnedFrom() + " " + w.nearPercent(DAY, 13), "2 50");
         w = routine();
-        w.logDrink(NOON, SATURDAY + 2, 13);
+        w.logDrink(NOON, SATURDAY + 2, 13, false);
         check("one log doesn't undo a quiet hour", w.recommended(SATURDAY + 9, 13), false);
-        for (int i = 1; i <= 6; i++) w.logDrink(NOON, SATURDAY + 2 + 7 * i, 13);
+        for (int i = 1; i <= 6; i++) w.logDrink(NOON + i * HOUR, SATURDAY + 2 + 7 * i, 13, true);
         check("logs week after week do", w.recommended(SATURDAY + 51, 13), true);
         check("latest answers", answered(9, 8, 4, DAY).recent()[0] + " of " + answered(9, 8, 4, DAY).recent()[1], "6 of 10");
 
@@ -253,6 +259,29 @@ public class WaterLogTest {
         w.setBottle(0, 150);
         check("a drink is at most one bottle", w.drinkMl(), 150);
         check("size is not known until entered", on().bottleKnown() + " " + w.bottleKnown(), "false true");
+
+        // ---- an empty bottle
+        w = on();
+        w.setBottle(0, 500);
+        w.logDrink(NOON, DAY, 12, false);
+        w.logDrink(NOON + HOUR, DAY, 13, false);
+        String before = w.encode();
+        check("nothing is logged from an empty bottle", w.logDrink(NOON + 2 * HOUR, DAY, 14, false), WaterLog.Logged.EMPTY);
+        check("and nothing changes", w.encode(), before);
+        check("unless there was water left", w.logDrink(NOON + 2 * HOUR, DAY, 14, true) + " " + w.ml(DAY), "COUNTED 750");
+        check("a repeated tap stays one", w.logDrink(NOON + 2 * HOUR, DAY, 14, true), WaterLog.Logged.REPEATED);
+        w.logRefill(NOON + 3 * HOUR, DAY, 15);
+        check("after the refill it logs again", w.logDrink(NOON + 3 * HOUR, DAY, 15, false), WaterLog.Logged.COUNTED);
+        w = on();
+        w.setBottle(0, 1000);
+        w.setBottle(1, 500);
+        w.use(1);
+        w.drink(NOON, DAY);
+        w.drink(NOON, DAY);
+        w.use(0);
+        check("each bottle is empty on its own", w.logDrink(NOON + HOUR, DAY, 13, false), WaterLog.Logged.COUNTED);
+        w.use(1);
+        check("the other one still is", w.logDrink(NOON + 2 * HOUR, DAY, 14, false), WaterLog.Logged.EMPTY);
 
         // ---- two bottles: 500 ml at the office from Monday to Friday, 1 L at the hostel
         w = twoBottles();
