@@ -46,6 +46,8 @@ public final class WaterLog {
 
     public enum Answer { DRANK, REFILLED, NOT_NEAR }
 
+    public enum Logged { COUNTED, REPEATED, EMPTY }
+
     public boolean enabled;
     public boolean ring, vibrate; // when the block appears
     public int goalMl = 2000;
@@ -200,12 +202,18 @@ public final class WaterLog {
         askedDay[s] = day;
     }
 
-    /** A drink that the user logged without being asked. Returns false for a repeated tap, which changes nothing. */
-    public boolean logDrink(long now, long day, int hour) {
-        if (now >= lastDrinkAt && now - lastDrinkAt < REPEAT_MS) return false;
+    /**
+     * A drink that the user logged without being asked. Only COUNTED changes anything.
+     *
+     * @param notEmpty the user says that there was water left in a bottle that should be empty. Without this way
+     *                 around the estimate, a bottle could never turn out to last longer than expected.
+     */
+    public Logged logDrink(long now, long day, int hour, boolean notEmpty) {
+        if (now >= lastDrinkAt && now - lastDrinkAt < REPEAT_MS) return Logged.REPEATED;
+        if (needsRefill() && !notEmpty) return Logged.EMPTY;
         drink(now, day);
         logged(day, hour);
-        return true;
+        return Logged.COUNTED;
     }
 
     /** A refill that the user logged without being asked. */

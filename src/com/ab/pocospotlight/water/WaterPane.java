@@ -65,12 +65,13 @@ public final class WaterPane extends LinearLayout {
         WaterGate.save(host, w);
     }
 
-    /** Logs a drink or a refill; the change returns false if it was a repeated tap. */
-    private void log(java.util.function.Predicate<WaterLog> change) {
+    private void logDrink(int bottle, boolean notEmpty) {
         WaterLog w = WaterGate.load(host);
         String before = w.encode();
-        if (change.test(w)) WaterGate.saveLogged(host, before, w);
-        else Toast.makeText(host, WaterGate.REPEATED, Toast.LENGTH_SHORT).show();
+        w.use(bottle);
+        WaterLog.Logged result = w.logDrink(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour(), notEmpty);
+        if (result == WaterLog.Logged.COUNTED) WaterGate.saveLogged(host, before, w);
+        else Toast.makeText(host, WaterGate.refusal(w, result), Toast.LENGTH_SHORT).show();
     }
 
     /** Reads the log again and rebuilds the cards. */
@@ -91,12 +92,10 @@ public final class WaterPane extends LinearLayout {
         hero.addView(progress, new LinearLayout.LayoutParams(-1, look.dp(216)));
         LinearLayout actions = new LinearLayout(host);
         int using = w.using();
-        TextView drank = look.button("I drank", v -> log(l -> {
-            l.use(using);
-            return l.logDrink(System.currentTimeMillis(), LocalDate.now().toEpochDay(), LocalTime.now().getHour());
-        }));
-        drank.setTextColor(look.onAccent);
-        drank.setBackground(look.ripple(water, 22, false));
+        boolean empty = w.needsRefill();
+        TextView drank = look.button("I drank", v -> logDrink(using, false));
+        drank.setTextColor(empty ? look.text2 : look.onAccent); // still tappable: it says why nothing is logged
+        drank.setBackground(look.ripple(empty ? look.track : water, 22, false));
         if (w.bottles() < 2) {
             actions.addView(drank, half(false));
             actions.addView(refillButton("I refilled it", 0), half(true));
@@ -125,6 +124,7 @@ public final class WaterPane extends LinearLayout {
                 + "You drink about " + WaterLog.amount(w.drinkMl()) + " at a time"
                 + (learnedFrom == 0 ? ". That is a first guess, until you have emptied " + (w.bottles() < 2 ? "one" : "this") + " bottle from full."
                 : ", learnt from the last " + (learnedFrom == 1 ? "time" : learnedFrom + " times") + " you emptied it.")));
+        if (empty) bottle.addView(look.button(WaterGate.NOT_EMPTY, v -> logDrink(using, true)));
         if (w.bottles() < 2) {
             bottle.addView(look.button("Bottle size: " + WaterLog.amount(w.bottleMl()), v -> askBottle(0, l -> { })));
             bottle.addView(look.button("Add a second bottle", v -> askBottle(1, l -> { })));
@@ -308,13 +308,15 @@ public final class WaterPane extends LinearLayout {
     }
 
     private TextView refillButton(String label, int which) {
-        TextView b = look.button(label, v -> log(l -> {
+        TextView b = look.button(label, v -> {
+            WaterLog l = WaterGate.load(host);
+            String before = l.encode();
             long now = System.currentTimeMillis(), day = LocalDate.now().toEpochDay();
             int hour = LocalTime.now().getHour();
             l.pickBottle(which, now, day, hour);
             l.logRefill(now, day, hour);
-            return true;
-        }));
+            WaterGate.saveLogged(host, before, l);
+        });
         b.setTextColor(look.text);
         b.setBackground(look.ripple(look.track, 22, false));
         return b;
