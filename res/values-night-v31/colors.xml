@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App colours in dark mode, from the device palette (Android 12 and later). Both -v31 files must name every colour:
+     a gap falls back to the old brown palette. -->
+<resources>
+    <color name="sp_accent">@android:color/system_accent1_200</color>
+    <color name="sp_art">@android:color/system_accent2_700</color>
+    <color name="sp_bg">@android:color/system_neutral1_900</color>
+    <color name="sp_bg_e6">@color/sys_bg_e6</color>
+    <color name="sp_chip">#22FFFFFF</color>
+    <color name="sp_fg_22">@color/sys_fg_22</color>
+    <color name="sp_fg_38">@color/sys_fg_38</color>
+    <color name="sp_fg_55">@color/sys_fg_55</color>
+    <color name="sp_hint">@color/sys_hint</color>
+    <color name="sp_text">@android:color/system_neutral1_50</color>
+    <color name="sp_text_alt">@android:color/system_neutral1_50</color>
+    <color name="sp_text_secondary">@android:color/system_neutral2_200</color>
+    <color name="sp_text_soft">@android:color/system_neutral1_100</color>
+    <color name="sp_text_tertiary">@android:color/system_neutral2_300</color>
+    <color name="sp_file_audio">@android:color/system_accent3_200</color>
+    <color name="sp_file_video">@android:color/system_accent1_200</color>
+    <color name="sp_water">@android:color/system_accent3_200</color>
+    <!-- Digital Wellbeing dashboard -->
+    <color name="wb_card">@android:color/system_neutral2_800</color>
+    <color name="wb_track">@android:color/system_accent2_700</color>
+    <color name="wb_tonal">@android:color/system_accent2_700</color>
+    <color name="wb_on_accent">@android:color/system_accent1_800</color>
+    <color name="wb_c1">@android:color/system_accent1_200</color>
+    <color name="wb_c2">@android:color/system_accent3_400</color>
+    <color name="wb_c3">@android:color/system_accent1_500</color>
+    <color name="wb_c4">@android:color/system_accent3_100</color>
+    <color name="wb_c5">@android:color/system_accent2_300</color>
+    <color name="wb_other">@android:color/system_neutral2_600</color>
+    <!-- Quickball -->
+    <color name="qb_fill">@android:color/system_neutral1_900</color>
+    <color name="qb_fill_active">@android:color/system_accent2_700</color>
+    <color name="qb_line">@android:color/system_accent2_200</color>
+    <color name="qb_text">@android:color/system_neutral1_50</color>
+    <color name="qb_accent">@android:color/system_accent1_200</color>
+    <color name="qb_arc">@android:color/system_accent1_50</color>
+    <color name="qb_arc_edge">@android:color/system_neutral1_900</color>
+    <!-- Weekly away card: white text on top in both modes -->
+    <color name="away_week_top">@android:color/system_accent1_700</color>
+    <color name="away_week_bottom">@android:color/system_accent1_500</color>
+    <color name="away_week_glow">@android:color/system_accent3_300</color>
+</resources>

@@ -6,6 +6,7 @@ import com.ab.pocospotlight.usage.SwitchSuggestions;
 import com.ab.pocospotlight.search.*;
 import com.ab.pocospotlight.health.*;
 import com.ab.pocospotlight.ui.IconCache;
+import com.ab.pocospotlight.ui.Look;
 
 import android.app.KeyguardManager;
 import android.app.Service;
@@ -236,8 +237,7 @@ public class QuickballService extends Service {
         // 2. Expanded frosted espresso Quickball ring + search icon
         ballBg = new GradientDrawable();
         ballBg.setShape(GradientDrawable.OVAL);
-        ballBg.setColor(0xD91E1916);
-        ballBg.setStroke(dp(1), 0x88F5EDE4);
+        colorBall();
 
         ballView = new ImageView(this);
         ballView.setImageResource(R.drawable.ic_qb_circle);
@@ -606,8 +606,8 @@ public class QuickballService extends Service {
 
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
-            bg.setColor(0xEB1E1916);
-            bg.setStroke(dp(1), 0x55E8DDD3);
+            bg.setColor(color(R.color.qb_fill, 0.92f));
+            bg.setStroke(dp(1), color(R.color.qb_line, 0.33f));
             radialBgs.add(bg);
 
             ImageView bubble = new ImageView(this);
@@ -650,11 +650,11 @@ public class QuickballService extends Service {
 
         hoverLabelView = new TextView(this);
         GradientDrawable lblBg = new GradientDrawable();
-        lblBg.setColor(0xF01E1916);
-        lblBg.setStroke(dp(1), 0x55E8DDD3);
+        lblBg.setColor(color(R.color.qb_fill, 0.94f));
+        lblBg.setStroke(dp(1), color(R.color.qb_line, 0.33f));
         lblBg.setCornerRadius(dp(12));
         hoverLabelView.setBackground(lblBg);
-        hoverLabelView.setTextColor(0xFFF5EDE4);
+        hoverLabelView.setTextColor(getColor(R.color.qb_text));
         hoverLabelView.setTextSize(11);
         hoverLabelView.setSingleLine(true);
         hoverLabelView.setEllipsize(TextUtils.TruncateAt.END);
@@ -756,12 +756,14 @@ public class QuickballService extends Service {
             prevHoveredIdx = hoveredIdx;
             hoverChangedAt = SystemClock.uptimeMillis();
             hoveredIdx = newHover;
+            int fill = color(R.color.qb_fill, 0.92f), line = color(R.color.qb_line, 0.33f);
+            int activeFill = getColor(R.color.qb_fill_active), activeLine = getColor(R.color.qb_accent);
             for (int i = 0; i < radialBubbles.size(); i++) {
                 ImageView b = radialBubbles.get(i);
                 GradientDrawable bg = radialBgs.get(i);
                 boolean active = (i == hoveredIdx);
-                bg.setStroke(dp(active ? 2 : 1), active ? 0xFFE5A96D : 0x55E8DDD3);
-                bg.setColor(active ? 0xFF2B221D : 0xEB1E1916);
+                bg.setStroke(dp(active ? 2 : 1), active ? activeLine : line);
+                bg.setColor(active ? activeFill : fill);
                 b.animate()
                         .scaleX(active ? 1.22f : 1.0f)
                         .scaleY(active ? 1.22f : 1.0f)
@@ -902,7 +904,20 @@ public class QuickballService extends Service {
                 setBallOpenState(false);
                 morphToArc(false);
             }
+            // After a new wallpaper or dark mode, the views still hold the old colours.
+            colorBall();
+            ballView.setImageResource(R.drawable.ic_qb_circle);
+            arcView.setImageResource(isOnRight ? R.drawable.ic_qb_arc_right : R.drawable.ic_qb_arc_left);
         }
+    }
+
+    private void colorBall() {
+        ballBg.setColor(color(R.color.qb_fill, 0.85f));
+        ballBg.setStroke(dp(1), color(R.color.qb_line, 0.53f));
+    }
+
+    private int color(int res, float alpha) {
+        return Look.withAlpha(getColor(res), alpha);
     }
 
     @SuppressWarnings("deprecation")

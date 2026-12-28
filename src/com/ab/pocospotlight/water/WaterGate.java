@@ -352,7 +352,7 @@ public final class WaterGate {
     /** @param picked the user chose the bottle in use on this screen */
     private static void fill(LinearLayout col, WaterLog w, boolean picked, OnAnswer onAnswer, View.OnClickListener emergency) {
         Context ctx = col.getContext();
-        int text = ctx.getColor(R.color.sp_text), text2 = ctx.getColor(R.color.sp_text_secondary), water = ctx.getColor(R.color.wb_c2);
+        int text = ctx.getColor(R.color.sp_text), text2 = ctx.getColor(R.color.sp_text_secondary), water = ctx.getColor(R.color.sp_water);
         int track = ctx.getColor(R.color.wb_track), onAccent = ctx.getColor(R.color.wb_on_accent);
         boolean empty = w.needsRefill(), two = w.bottles() > 1;
         int using = w.using();
