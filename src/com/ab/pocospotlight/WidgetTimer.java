@@ -13,7 +13,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 
 /**
- * Half-hourly refresh of the apps widget and both away time widgets that never wakes the phone. The system's own timer
+ * Half-hourly refresh of the apps, away time and day widgets that never wakes the phone. The system's own timer
  * (updatePeriodMillis) does wake it, day and night, so they keep that at 0. Unlocking refreshes them too.
  */
 public class WidgetTimer extends BroadcastReceiver {
@@ -25,7 +25,7 @@ public class WidgetTimer extends BroadcastReceiver {
         PendingIntent tick = PendingIntent.getBroadcast(ctx, 50, new Intent(ctx, WidgetTimer.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         if (!placed(ctx, TimeAppsWidgetProvider.class) && !placed(ctx, AwayTimeWidgetProvider.class)
-                && !placed(ctx, AwayCompareWidgetProvider.class)) {
+                && !placed(ctx, AwayCompareWidgetProvider.class) && !placed(ctx, DayWidgetProvider.class)) {
             am.cancel(tick);
             return;
         }
@@ -39,6 +39,7 @@ public class WidgetTimer extends BroadcastReceiver {
         TimeAppsWidgetProvider.refresh(ctx);
         AwayTimeWidgetProvider.refresh(ctx);
         AwayCompareWidgetProvider.refresh(ctx);
+        DayWidgetProvider.refresh(ctx);
     }
 
     @Override

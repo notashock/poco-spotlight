@@ -16,16 +16,42 @@ public final class AwayTimeHistory {
     /** Read this much before the first day, to see whether a break was already running when it starts. */
     private static final long LEAD_MS = 24 * 3_600_000L;
 
-    /** The last n counted days, the current one last. Off the main thread. */
+    private static final String PREFS = "away_usual";
+    /** Android keeps about ten days of events. */
+    private static final int LOOK_BACK = 10;
+
+    /** The last n days, today last. Off the main thread. */
     public static AwayTime.Day[] load(Context ctx, int n) {
         ZoneId zone = ZoneId.systemDefault();
         long now = System.currentTimeMillis();
         LocalDate last = AwayTime.dateAt(now, zone);
         AwayTime.Day[] days = new AwayTime.Day[n];
         for (int i = 0; i < n; i++) days[i] = AwayTime.dayOf(last.minusDays(n - 1 - i), zone);
+        AwayTime.fill(days, read(ctx, days[0].start - LEAD_MS, now), now, sleep(ctx), zone);
+        return days;
+    }
+
+    /** The usual sleeping hours, worked out once a day from the nights before today. Off the main thread. */
+    public static synchronized SleepTime sleep(Context ctx) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        ZoneId zone = ZoneId.systemDefault();
+        long now = System.currentTimeMillis();
+        LocalDate today = AwayTime.dateAt(now, zone);
+        if (prefs.getLong("slept_on", -1) == today.toEpochDay()) {
+            return new SleepTime(prefs.getInt("bed", 0), prefs.getInt("wake", 0), prefs.getInt("nights", 0));
+        }
+        LocalDate first = today.minusDays(LOOK_BACK);
+        long from = AwayTime.dayOf(first, zone).start - LEAD_MS;
+        SleepTime s = SleepTime.learn(AwayTime.breaks(read(ctx, from, now), now), first, today.minusDays(1), zone);
+        prefs.edit().putInt("bed", s.bed).putInt("wake", s.wake).putInt("nights", s.nights)
+                .putLong("slept_on", today.toEpochDay()).apply();
+        return s;
+    }
+
+    private static List<WellbeingStats.Event> read(Context ctx, long from, long now) {
         List<WellbeingStats.Event> out = new ArrayList<>();
         UsageStatsManager usm = ctx.getSystemService(UsageStatsManager.class);
-        UsageEvents events = usm == null ? null : usm.queryEvents(days[0].start - LEAD_MS, now);
+        UsageEvents events = usm == null ? null : usm.queryEvents(from, now);
         UsageEvents.Event e = new UsageEvents.Event();
         while (events != null && events.hasNextEvent()) {
             events.getNextEvent(e);
@@ -42,13 +68,8 @@ public final class AwayTimeHistory {
             }
             out.add(new WellbeingStats.Event(type, e.getTimeStamp(), e.getPackageName()));
         }
-        AwayTime.fill(days, out, now);
-        return days;
+        return out;
     }
-
-    private static final String PREFS = "away_usual";
-    /** Android keeps about ten days of events. */
-    private static final int LOOK_BACK = 10;
 
     /** Today so far with the usual to hold it against. */
     public static final class Comparison {
@@ -56,7 +77,7 @@ public final class AwayTimeHistory {
         public long epochDay;
         public AwayUsual usual;
 
-        /** Time away on that day; -1 when unknown, and for a new day until counting starts at 6 AM. */
+        /** Time away on that day; -1 when unknown, such as before the history starts. */
         public long awayMs(long day) {
             return day == epochDay ? today.awayMs : usual.totalMs(day);
         }
@@ -72,15 +93,18 @@ public final class AwayTimeHistory {
         SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Comparison c = new Comparison();
         c.epochDay = AwayTime.dateAt(System.currentTimeMillis(), ZoneId.systemDefault()).toEpochDay();
-        c.usual = AwayUsual.parse(prefs.getString("days", ""));
-        boolean due = prefs.getLong("added_on", -1) != c.epochDay;
+        c.usual = AwayUsual.parse(prefs.getString("days24", ""));
+        boolean due = prefs.getLong("added24_on", -1) != c.epochDay;
         AwayTime.Day[] days = load(ctx, due ? LOOK_BACK : 1);
         c.today = days[days.length - 1];
         if (due) {
             for (int i = 0; i < days.length - 1; i++) c.usual.add(c.epochDay - (days.length - 1 - i), days[i]);
         }
         c.usual.trim(c.epochDay);
-        if (due) prefs.edit().putString("days", c.usual.serialize()).putLong("added_on", c.epochDay).apply();
+        if (due) {
+            prefs.edit().putString("days24", c.usual.serialize()).putLong("added24_on", c.epochDay)
+                    .remove("days").remove("added_on").apply(); // up to 1.9.2, counted from 6 AM: not comparable
+        }
         return c;
     }
 

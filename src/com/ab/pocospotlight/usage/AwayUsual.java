@@ -5,7 +5,7 @@ import java.util.TreeMap;
 
 /**
  * The usual away time, learned from finished days. Android forgets its events after about ten days, so each
- * finished day is kept here as 36 half hours. That also lets today, at 4 PM, be compared with the average
+ * finished day is kept here as 48 half hours. That also lets today, at 4 PM, be compared with the average
  * at 4 PM instead of with whole days. Pure Java (unit tested); AwayTimeHistory stores it.
  */
 public final class AwayUsual {
@@ -34,7 +34,7 @@ public final class AwayUsual {
         return days.size();
     }
 
-    /** Mean time away by this point of the counted day (0 to 1; 1 is the whole day); -1 without any day. */
+    /** Mean time away by this point of the day (0 to 1; 1 is the whole day); -1 without any day. */
     public long averageMs(float share) {
         if (days.isEmpty()) return -1;
         float at = Math.max(0f, Math.min(1f, share)) * AwayTime.SLOTS;
@@ -54,7 +54,7 @@ public final class AwayUsual {
         return sum * 1000;
     }
 
-    /** One line per day: the day number, then its 36 numbers. */
+    /** One line per day: the day number, then its 48 numbers. */
     String serialize() {
         StringBuilder sb = new StringBuilder();
         for (Map.Entry<Long, int[]> e : days.entrySet()) {

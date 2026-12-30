@@ -27,6 +27,7 @@ final class WidgetBackground {
             TimeAppsWidgetProvider.iconsChanged(app, null);
             AwayTimeWidgetProvider.refresh(app);
             AwayCompareWidgetProvider.refresh(app);
+            DayWidgetProvider.refresh(app);
         });
     }
 
