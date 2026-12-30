@@ -28,7 +28,7 @@ public final class WaterLog {
     private static final int PRIOR = 2;      // the hour on all days counts as this many answers for one weekday
     static final int RETRY_DAYS = 8;         // a quiet hour is asked again this often, in case the routine changed. Not 7: each try is another weekday
     static final int RETRY_SLOT_DAYS = 28;   // the same for one weekday, when the hour is fine on other days
-    static final long PAUSE_MS = 30 * 60_000L; // after "Not near it" and "Refilled"
+    static final long PAUSE_MS = 30 * 60_000L; // after "Not near it"
     static final long REPEAT_MS = 60_000L; // a drink logged this soon after another one is the same drink
     private static final long MIN_GAP_MS = 45 * 60_000L, MAX_GAP_MS = 180 * 60_000L;
     private static final int SLOT_CAP = 6;   // past this many answers both counts are halved: old habits fade
@@ -179,11 +179,11 @@ public final class WaterLog {
         learn(isNear, day, hour);
         results += isNear ? '1' : '0';
         if (results.length() > KEEP_RESULTS) results = results.substring(results.length() - KEEP_RESULTS);
-        if (a == Answer.DRANK) {
-            drink(now, day);
+        if (isNear) {
+            if (a == Answer.REFILLED) refill(now, day, hour);
+            drink(now, day); // on the reminder a refill comes with a drink from the full bottle
             return;
         }
-        if (a == Answer.REFILLED) refill(now, day, hour);
         pendingDay = Long.MIN_VALUE;
         pausedUntil = now + PAUSE_MS;
     }
@@ -244,7 +244,8 @@ public final class WaterLog {
     /** The bottle in use was empty and is full again. */
     void refill(long now, long day, int hour) {
         Bottle b = bottles.get(using);
-        if (b.fromFull && b.sips > 0) {
+        // One drink since the last refill is a bottle topped up, unless it is so small that one drink can empty it.
+        if (b.fromFull && (b.sips > 1 || b.sips == 1 && b.ml <= FIRST_GUESS_ML)) {
             b.perDrink.add(Math.max(1, b.ml / b.sips));
             if (b.perDrink.size() > KEEP_BOTTLES) b.perDrink.remove(0);
         }
