@@ -5,13 +5,20 @@ import java.nio.file.Files;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Every widget starts on a solid card, whose colour is set for light and dark mode, before and after Android 12. Run from the repository root. */
+/**
+ * Every widget starts on a solid card, whose colour is set for light and dark mode, before and after Android 12,
+ * except the apps widget, which has no card. Run from the repository root.
+ */
 public class WidgetBackgroundTest {
     public static void main(String[] args) throws Exception {
         int layouts = 0;
         for (File f : new File("res/layout").listFiles()) {
             if (!f.getName().startsWith("widget_")) continue;
             layouts++;
+            if (f.getName().equals("widget_time_apps.xml")) {
+                if (read(f).contains("android:background")) throw new AssertionError("the apps widget has a background");
+                continue;
+            }
             String card = find(read(f), "android:background=\"@drawable/(\\w+)\"", f.getName()); // the root's comes first
             String color = find(read(new File("res/drawable/" + card + ".xml")), "<solid android:color=\"([^\"]+)\"", card);
             String named = "<color name=\"" + color.substring("@color/".length()) + "\">([^<]+)<";
