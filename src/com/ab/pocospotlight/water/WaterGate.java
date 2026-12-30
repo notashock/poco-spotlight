@@ -404,7 +404,7 @@ public final class WaterGate {
         TextView drank = action(ctx, empty ? NOT_EMPTY : "I drank", empty ? track : water, empty ? text : onAccent);
         drank.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.DRANK, using, picked));
         order.add(drank);
-        TextView refilled = action(ctx, "I refilled it", empty ? water : track, empty ? onAccent : text);
+        TextView refilled = action(ctx, "I refilled it and drank", empty ? water : track, empty ? onAccent : text);
         refilled.setOnClickListener(v -> onAnswer.answer(WaterLog.Answer.REFILLED, using, true));
         order.add(empty ? 0 : 1, refilled);
         TextView away = action(ctx, "I'm not near it", track, text);

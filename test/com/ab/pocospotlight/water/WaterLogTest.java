@@ -230,7 +230,12 @@ public class WaterLogTest {
         w.drink(NOON, DAY);
         check("never below empty, still counted", w.leftMl() + " " + w.ml(DAY), "0 1250");
         w.answer(REFILLED, NOON, DAY, 12);
-        check("refilled is full and is not a drink", w.leftMl() + " " + w.ml(DAY), "1000 1250");
+        check("refilled on the reminder: full, then one drink", w.leftMl() + " " + w.ml(DAY), "750 1500");
+        check("so the next question waits as after a drink", w.lastDrinkAt, NOON);
+        for (int i = 1; i < 4; i++) w.answer(REFILLED, NOON, DAY, 12);
+        check("topping up at every reminder doesn't make a drink a whole bottle", w.drinkMl() + " " + w.ml(DAY), "250 2250");
+        w.logRefill(NOON, DAY, 12);
+        check("a refill logged by hand is not a drink", w.leftMl() + " " + w.ml(DAY), "1000 2250");
         check("a bottle not seen full teaches nothing", w.bottlesLearned(), 0);
         empty(w, 5);
         check("1 L in 5 drinks", w.drinkMl() + " " + w.bottlesLearned(), "200 1");
