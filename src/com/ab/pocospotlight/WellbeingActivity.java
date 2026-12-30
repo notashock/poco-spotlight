@@ -1095,12 +1095,12 @@ public class WellbeingActivity extends Activity {
         return c;
     }
 
-    /** The background of every home-screen widget. */
+    /** The background of the home-screen widgets that have a card. */
     private View widgetCard() {
         LinearLayout c = card();
         c.addView(cardTitle("Widgets"));
         TextView note = text(13, cText2, false);
-        note.setText("Background of all Spotlight widgets");
+        note.setText("Background of all widgets except recommended apps, which has none");
         note.setPadding(0, dp(2), 0, dp(12));
         c.addView(note);
         LinearLayout seg = new LinearLayout(this);
