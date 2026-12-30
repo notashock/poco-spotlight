@@ -18,9 +18,9 @@ import android.view.View;
 import android.widget.RemoteViews;
 
 /**
- * Time spent away from the phone today, after the Nothing OS 5 widget. The bar is the day from 6 AM to
- * midnight, filled by the time away; the needle under it is now, so the gap between them is time on the
- * phone. Redrawn on unlock, when the home screen appears and every half hour (WidgetTimer). Tapping opens the week.
+ * Time spent away from the phone today, after the Nothing OS 5 widget. The bar is the whole day, filled
+ * by the time away and then, paler, by the estimated sleep; the needle under it is now, so the gap up to it is time
+ * on the phone. Redrawn on unlock, when the home screen appears and every half hour (WidgetTimer). Tapping opens the week.
  */
 public class AwayTimeWidgetProvider extends AppWidgetProvider {
 
@@ -81,6 +81,7 @@ public class AwayTimeWidgetProvider extends AppWidgetProvider {
         views.setTextViewText(R.id.away_label, day == null ? "Allow Usage access" : "Away");
         views.setTextViewText(R.id.away_total, day == null ? "–" : WellbeingStats.formatDuration(day.awayMs));
         views.setProgressBar(R.id.away_bar, 1000, day == null ? 0 : Math.round(1000 * day.awayShare()), false);
+        views.setInt(R.id.away_bar, "setSecondaryProgress", day == null ? 0 : Math.round(1000 * (day.awayShare() + day.sleepShare())));
         views.setImageViewBitmap(R.id.away_needle,
                 needle(day == null ? -1f : day.nowShare(System.currentTimeMillis()), wide));
         Intent open = new Intent(ctx, AwayTimeActivity.class)

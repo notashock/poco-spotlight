@@ -22,8 +22,8 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Today's away time against the usual by this time of day. The ring is the counted day (6 AM to midnight),
- * filled by time away; the mark on it is the usual. Tapping the ring swaps the difference for the total,
+ * Today's away time against the usual by this time of day. The ring is the whole day,
+ * filled by time away while awake; the mark on it is the usual. Tapping the ring swaps the difference for the total,
  * tapping a day bar shows that day, and tapping anywhere else opens the week. Refreshed together with the
  * away time widget.
  */

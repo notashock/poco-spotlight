@@ -119,23 +119,35 @@ public class AwayTimeActivity extends Activity {
         }
         note.setOnClickListener(null);
         note.setClickable(false);
-        note.setText("Counted from 6 AM to midnight, from screen off until you unlock or use the phone.");
+        note.setText("Counted all day, from screen off until you unlock or use the phone. Your sleep is estimated and left out.");
         int seq = ++loadSeq;
         Context app = getApplicationContext();
         SearchIndex.IO.execute(() -> {
             try {
                 AwayTime.Day[] days = AwayTimeHistory.load(app, today.getDayOfWeek().getValue());
+                SleepTime sleep = AwayTimeHistory.sleep(app);
                 runOnUiThread(() -> {
                     if (seq != loadSeq || isFinishing()) return;
                     long avg = AwayTime.averageMs(days);
                     total.setText(hrMin(AwayTime.totalMs(days)));
                     average.setText(avg < 0 ? "–" : hrMin(avg));
                     week.set(monday, days);
+                    note.append(sleep.learned() ? " You usually sleep from " + clock(sleep.bed) + " to " + clock(sleep.wake) + "."
+                            : " Until your usual hours are known, " + clock(sleep.bed) + " to " + clock(sleep.wake) + " is assumed.");
                 });
             } catch (RuntimeException e) {
                 DebugLog.e("wellbeing", "away time load failed", e);
             }
         });
+    }
+
+    /** Minutes after midnight, or before it if negative, as a time of day. */
+    private String clock(int minutes) {
+        int m = Math.floorMod(minutes, 24 * 60);
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.set(java.util.Calendar.HOUR_OF_DAY, m / 60);
+        c.set(java.util.Calendar.MINUTE, m % 60);
+        return android.text.format.DateFormat.getTimeFormat(this).format(c.getTime());
     }
 
     private static String hrMin(long ms) {
@@ -175,7 +187,7 @@ public class AwayTimeActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    /** A dot for each day so far, higher for more time away (the full height is all 18 hours); today is bold. */
+    /** A dot for each day so far, higher for more time away (the full height is 24 hours); today is bold. */
     private static final class WeekView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private LocalDate monday;

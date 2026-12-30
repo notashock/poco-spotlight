@@ -28,7 +28,7 @@ public class AwayUsualTest {
         e.add(new WellbeingStats.Event(WellbeingStats.SCREEN_OFF, midnight + (long) (from * HOUR), null));
         e.add(new WellbeingStats.Event(WellbeingStats.UNLOCK, midnight + (long) (to * HOUR), null));
         AwayTime.Day[] d = {AwayTime.dayOf(DATE, ZONE)};
-        AwayTime.fill(d, e, midnight + 24 * HOUR);
+        AwayTime.fill(d, e, midnight + 24 * HOUR, new SleepTime(-60, 420, 9), ZONE);
         return d[0];
     }
 
@@ -37,8 +37,8 @@ public class AwayUsualTest {
         long sum = 0;
         for (long ms : b.slotMs) sum += ms;
         check("half hours add up to the total", sum, b.awayMs);
-        check("break from 9:15 fills half of the 9:00 half hour", b.slotMs[6], 15 * MIN);
-        check("and all of the next", b.slotMs[7], 30 * MIN);
+        check("break from 9:15 fills half of the 9:00 half hour", b.slotMs[18], 15 * MIN);
+        check("and all of the next", b.slotMs[19], 30 * MIN);
 
         long today = 1000;
         AwayUsual u = new AwayUsual();
@@ -49,13 +49,14 @@ public class AwayUsualTest {
         check("a day with a partial history is left out", u.count(), 2);
         check("whole day: (4h + 2h) / 2", u.averageMs(1f), 3 * HOUR);
         check("by 6 AM", u.averageMs(0f), 0L);
-        check("by 10 AM: (3h + 45m) / 2", u.averageMs(4 / 18f) / 1000, (112 * MIN + 30_000) / 1000);
-        check("by 7:15, inside a half hour: 15m / 2", Math.round(u.averageMs(1.25f / 18f) / 1000.0), 450L);
+        check("by 10 AM: (3h + 45m) / 2", u.averageMs(10 / 24f) / 1000, (112 * MIN + 30_000) / 1000);
+        check("by 7:15, inside a half hour: 15m / 2", Math.round(u.averageMs(7.25f / 24f) / 1000.0), 450L);
         check("a day's total", u.totalMs(today - 1), 4 * HOUR);
         check("an unknown day", u.totalMs(today - 5), -1L);
 
         AwayUsual back = AwayUsual.parse(u.serialize() + "5,broken\n");
         check("saved and read back", back.serialize(), u.serialize());
+        check("a day saved by the 6 AM version is left out", AwayUsual.parse("5" + ",1".repeat(36)).count(), 0);
         check("nothing saved", AwayUsual.parse("").count(), 0);
 
         u.add(today, a);

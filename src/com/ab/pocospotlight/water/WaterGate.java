@@ -61,6 +61,7 @@ public final class WaterGate {
     private static final long TICK_MS = 500L; // only while the block is up and the screen is on
 
     private static WaterGate active;
+    private static Runnable saved;
     private static Context service; // the accessibility service while it runs
 
     /**
@@ -86,9 +87,15 @@ public final class WaterGate {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /** Runs on the caller's thread after every save. */
+    public static void onSave(Runnable r) {
+        saved = r;
+    }
+
     public static void save(Context ctx, WaterLog w) {
         prefs(ctx).edit().putString(KEY, w.encode()).apply();
         WaterAlarm.plan(ctx, w);
+        if (saved != null) saved.run();
     }
 
     /** Saves a drink, a refill or an answer so that undo() can take it back. */

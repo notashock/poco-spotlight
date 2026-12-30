@@ -4,6 +4,7 @@ import com.ab.pocospotlight.QuickballService;
 import com.ab.pocospotlight.SpotlightAccessibilityService;
 import com.ab.pocospotlight.AwayCompareWidgetProvider;
 import com.ab.pocospotlight.AwayTimeWidgetProvider;
+import com.ab.pocospotlight.DayWidgetProvider;
 import com.ab.pocospotlight.TimeAppsWidgetProvider;
 import com.ab.pocospotlight.health.DebugLog;
 import com.ab.pocospotlight.index.SearchIndex;
@@ -200,6 +201,7 @@ public final class SwitchSuggestions {
             SearchIndex.IO.execute(() -> { // they read events: keep that off this thread
                 AwayTimeWidgetProvider.refresh(ctx);
                 AwayCompareWidgetProvider.refresh(ctx);
+                DayWidgetProvider.refresh(ctx);
             });
         }
     }
