@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- For the widget picker: what DayWidgetProvider.strip draws at about 4 PM -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="12dp"
+    android:viewportWidth="240"
+    android:viewportHeight="12">
+    <path android:fillAlpha="0.43" android:fillColor="#FF000000" android:pathData="M0,0h72v12h-72z" />
+    <path android:fillColor="#FF000000" android:pathData="M78,0h14v12h-14z M98,0h26v12h-26z M132,0h16v12h-16z" />
+    <path android:fillAlpha="0.18" android:fillColor="#FF000000" android:pathData="M235,0h5v12h-5z" />
+</vector>

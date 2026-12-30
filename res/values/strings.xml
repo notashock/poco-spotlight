@@ -8,6 +8,8 @@
     <string name="away_time_widget_desc">How long you have been away from your phone today</string>
     <string name="away_compare_widget_name">Away vs usual</string>
     <string name="away_compare_widget_desc">Today\'s time away from your phone against your usual by this time</string>
+    <string name="day_widget_name">My day</string>
+    <string name="day_widget_desc">Water, time away and screen time today, with your estimated sleep</string>
     <string name="clock_widget_name">Minimal Espresso Clock</string>
     <string name="clock_widget_desc">Clock from 2×1 to 5×2 with greeting &amp; tap-to-search</string>
     <string name="spotlight_widget_desc">Spotlight search bar, with shortcuts from two rows up</string>

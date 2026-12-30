@@ -13,14 +13,11 @@ import com.ab.pocospotlight.ui.RingView;
 import android.animation.TimeInterpolator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.app.usage.UsageEvents;
-import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -52,7 +49,6 @@ import android.widget.Toast;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -100,7 +96,7 @@ public class WellbeingActivity extends Activity {
     private Look look;
 
     public static final String EXTRA_TAB = "tab";
-    private static final int TAB_USAGE = 0, TAB_INFO = 1, TAB_WATER = 2; // values of EXTRA_TAB; Water sits in the middle
+    static final int TAB_USAGE = 0, TAB_INFO = 1, TAB_WATER = 2; // values of EXTRA_TAB; Water sits in the middle
     private int tab;
     private int infoSeq;
     private final Set<String> openSections = new HashSet<>(); // App info cards the user expanded
@@ -201,7 +197,7 @@ public class WellbeingActivity extends Activity {
         SearchIndex.IO.execute(() -> {
             WellbeingStats.Day[] d;
             try {
-                d = loadDays(app);
+                d = ScreenTime.load(app, DAYS);
             } catch (Throwable t) {
                 DebugLog.e("wellbeing", "load failed", t);
                 return;
@@ -237,44 +233,6 @@ public class WellbeingActivity extends Activity {
                 bind(0);
             });
         });
-    }
-
-    /** The last 7 days (today last) from the system's usage events. */
-    private static WellbeingStats.Day[] loadDays(Context ctx) {
-        ZoneId zone = ZoneId.systemDefault();
-        LocalDate today = LocalDate.now(zone);
-        long[] starts = new long[DAYS + 1];
-        for (int i = 0; i <= DAYS; i++) {
-            starts[i] = today.minusDays(DAYS - 1 - i).atStartOfDay(zone).toInstant().toEpochMilli();
-        }
-        long now = System.currentTimeMillis();
-        Set<String> skip = new HashSet<>();
-        skip.add(ctx.getPackageName());
-        skip.add("com.android.systemui");
-        Intent home = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
-        for (ResolveInfo ri : ctx.getPackageManager().queryIntentActivities(home, 0)) {
-            skip.add(ri.activityInfo.packageName); // the home screen is not an app the user picks
-        }
-        List<WellbeingStats.Event> events = new ArrayList<>();
-        UsageStatsManager usm = ctx.getSystemService(UsageStatsManager.class);
-        if (usm != null) {
-            // Start early so an app already open at the first midnight still counts.
-            UsageEvents ue = usm.queryEvents(starts[0] - WellbeingStats.MAX_SESSION_MS, now);
-            UsageEvents.Event e = new UsageEvents.Event();
-            while (ue != null && ue.hasNextEvent()) {
-                ue.getNextEvent(e);
-                int type;
-                switch (e.getEventType()) {
-                    case UsageEvents.Event.MOVE_TO_FOREGROUND: type = WellbeingStats.FG; break;  // ACTIVITY_RESUMED
-                    case UsageEvents.Event.MOVE_TO_BACKGROUND: type = WellbeingStats.BG; break;  // ACTIVITY_PAUSED
-                    case 16: type = WellbeingStats.SCREEN_OFF; break;                            // SCREEN_NON_INTERACTIVE
-                    case 18: type = WellbeingStats.UNLOCK; break;                                // KEYGUARD_HIDDEN
-                    default: continue;
-                }
-                events.add(new WellbeingStats.Event(type, e.getTimeStamp(), e.getPackageName()));
-            }
-        }
-        return WellbeingStats.compute(events, starts, now, skip, zone);
     }
 
     // ---------------------------------------------------------------- binding
@@ -379,7 +337,7 @@ public class WellbeingActivity extends Activity {
         long day = lastDay - (DAYS - 1 - selected), now = System.currentTimeMillis();
         long ms = away.awayMs(day), usual = away.usualMs(day, now);
         awayValue.setText(ms < 0 ? "–" : WellbeingStats.formatDuration(ms));
-        awaySub.setText(ms < 0 ? (day > away.epochDay ? "Counting starts at 6 AM" : "Not known for this day")
+        awaySub.setText(ms < 0 ? "Not known for this day"
                 : usual < 0 ? "Learning your usual"
                 : capitalize(AwayUsual.compare(ms, usual)) + (day == away.epochDay ? " by now" : ""));
         float[] v = new float[DAYS];
@@ -1478,7 +1436,7 @@ public class WellbeingActivity extends Activity {
         };
         awayWeek.listener = this::selectDay;
         c.addView(awayWeek, new LinearLayout.LayoutParams(-1, dp(130)));
-        c.addView(small("Screen off until you use the phone again, from 6 AM to midnight. Dashed: your usual whole day."));
+        c.addView(small("Screen off until you use the phone again, without your estimated sleep. Dashed: your usual whole day."));
         return c;
     }
 
