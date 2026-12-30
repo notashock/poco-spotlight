@@ -119,7 +119,7 @@ public class TimeAppsWidgetProvider extends AppWidgetProvider {
 
     private static RemoteViews build(Context ctx, List<Icon> icons, List<PendingIntent> taps, boolean twoRows) {
         RemoteViews views = new RemoteViews(ctx.getPackageName(), R.layout.widget_time_apps);
-        WidgetBackground.apply(ctx, views, R.id.tod_root);
+        views.setInt(R.id.tod_root, "setBackgroundResource", 0); // a widget placed before this had a card, and the launcher reuses it
         int shown = twoRows ? SLOTS.length : PER_ROW;
         for (int i = 0; i < SLOTS.length; i++) {
             if (i >= shown || i >= icons.size()) {

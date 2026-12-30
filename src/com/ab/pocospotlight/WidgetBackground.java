@@ -6,8 +6,9 @@ import android.content.Context;
 import android.widget.RemoteViews;
 
 /**
- * Solid or see-through cards behind the home-screen widgets: one choice for all of them, made in App info. The colours are the
- * device's own (widget_colors.xml), so the launcher picks them and no redraw is needed when they change.
+ * Solid or see-through cards behind the home-screen widgets: one choice for all of them, made in App info.
+ * The apps widget is left out: it never has a card. The colours are the device's own (widget_colors.xml),
+ * so the launcher picks them and no redraw is needed when they change.
  */
 final class WidgetBackground {
 
@@ -17,14 +18,13 @@ final class WidgetBackground {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_SOLID, true);
     }
 
-    /** Main thread. Saves the choice and redraws every widget. */
+    /** Main thread. Saves the choice and redraws every widget with a card. */
     static void setSolid(Context ctx, boolean solid) {
         Context app = ctx.getApplicationContext();
         app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_SOLID, solid).apply();
         SpotlightWidgetProvider.refresh(app);
         ClockWidgetProvider.redraw(app);
         SearchIndex.IO.execute(() -> {
-            TimeAppsWidgetProvider.iconsChanged(app, null);
             AwayTimeWidgetProvider.refresh(app);
             AwayCompareWidgetProvider.refresh(app);
         });
