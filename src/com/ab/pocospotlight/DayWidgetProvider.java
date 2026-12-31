@@ -116,10 +116,13 @@ public class DayWidgetProvider extends AppWidgetProvider {
         show(v, names, R.id.day_water_label, R.id.day_away_label, R.id.day_screen_label);
         if (!square) {
             v.setTextViewText(R.id.day_water_sub, waterOn ? "of " + WaterLog.amount(t.water.goalMl) : "Tap to set up");
-            v.setTextViewText(R.id.day_away_sub, usage ? "while awake" : "");
+            v.setTextViewText(R.id.day_away_sub, usage ? "awake" : "");
             v.setTextViewText(R.id.day_screen_sub, !usage ? "" : t.screen.unlocks == 1 ? "1 unlock" : t.screen.unlocks + " unlocks");
             show(v, tall && (dp[1] == 0 || dp[1] >= SUB_MIN_DP), R.id.day_water_sub, R.id.day_away_sub, R.id.day_screen_sub);
-            show(v, tall, R.id.day_foot);
+            show(v, tall, R.id.day_foot, R.id.day_gap_top, R.id.day_gap_bottom);
+            float density = ctx.getResources().getDisplayMetrics().density;
+            int side = Math.round(16 * density), edge = Math.round((tall ? 12 : 6) * density); // a single row has no room to spare
+            v.setViewPadding(R.id.day_root, side, edge, side, edge);
             boolean next = t.nextWater >= t.now && (dp[0] == 0 || dp[0] >= NEXT_MIN_DP);
             v.setTextViewText(R.id.day_next_water, next ? "Next water " + time(ctx, t.nextWater) : "");
             show(v, next, R.id.day_next_water);
@@ -129,7 +132,7 @@ public class DayWidgetProvider extends AppWidgetProvider {
         if (tall && usage) {
             float density = ctx.getResources().getDisplayMetrics().density;
             int width = Math.min(1200, Math.round((dp[0] == 0 ? 345 : dp[0]) * density));
-            v.setImageViewBitmap(R.id.day_strip, strip(t, width, Math.round(12 * density)));
+            v.setImageViewBitmap(R.id.day_strip, strip(t, width, Math.round(stripDp(square, dp[1]) * density)));
             v.setImageViewBitmap(R.id.day_needle, needle(t.away.nowShare(t.now), width, Math.round(2 * density)));
             v.setContentDescription(R.id.day_strip_box, "Today: asleep " + WellbeingStats.formatDuration(t.away.sleepMs)
                     + ", away " + WellbeingStats.formatDuration(t.away.awayMs));
@@ -161,12 +164,18 @@ public class DayWidgetProvider extends AppWidgetProvider {
         return DateFormat.getTimeFormat(ctx).format(new Date(at));
     }
 
+    /** About how tall the layout makes the strip, so that its round corners are not stretched much. */
+    private static int stripDp(boolean square, int height) {
+        return square ? 12 : Math.max(8, ((height == 0 ? 130 : height) - (height == 0 || height >= SUB_MIN_DP ? 94 : 81)) / 2 - 4);
+    }
+
     /** The day from left to right. The layout tints it, so only the strength is drawn here. */
     private static Bitmap strip(Today t, int width, int height) {
         Bitmap bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
+        float corner = Math.min(height / 3f, width / 60f);
         android.graphics.Path round = new android.graphics.Path();
-        round.addRoundRect(0, 0, width, height, height / 3f, height / 3f, android.graphics.Path.Direction.CW);
+        round.addRoundRect(0, 0, width, height, corner, corner, android.graphics.Path.Direction.CW);
         c.clipPath(round);
         Paint p = new Paint();
         float perMs = width / (float) (t.away.end - t.away.start);
