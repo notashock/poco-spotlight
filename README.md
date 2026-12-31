@@ -63,7 +63,7 @@ ANDROID_JAR=<sdk>/platforms/android-34/android.jar BUILD_TOOLS=<sdk>/build-tools
 This leaves `build/water/WaterReminder-unsigned.apk` for `apksigner`. The signed app is attached to the Spotlight release as `WaterReminder.apk`; its own version is in `water-app/AndroidManifest.xml`. Always sign it with the same key, or an update won't install over the old version. With both apps on one phone, turn the reminder on in only one of them: they keep separate logs and would both block.
 
 ## Versions
-`versionName` in `AndroidManifest.xml` is the release number: 1.10.0 is released as tag `v1.10.0`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
+`versionName` in `AndroidManifest.xml` is the release number: 1.10.1 is released as tag `v1.10.1`. Raise it for each release. `versionCode` is only a counter and must go up by at least 1 each time, or Android refuses to install the update over the old app.
 
 Installed copies update themselves from the latest GitHub release, so each release must have:
 
