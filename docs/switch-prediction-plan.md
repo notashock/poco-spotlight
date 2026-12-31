@@ -28,7 +28,7 @@ Each candidate app gets four features from 0 to 1. Its score is their weighted s
 | **Base weights** (trained, shared) | 2.0 | 3.0 | 0.35 | 0.4 |
 | Quickball priority | x1 | x1 | x0 | x0 |
 | Empty search priority | x1.25 | x1.2 | x1.5 | x1.5 |
-| Widget priority | x1.25 | x1 | x2 | x1 |
+| Widget priority | x1.25 | x1 | x6 | x1 |
 
 - Training or updating changes only the base weights. Every place picks up the change, scaled by its own priorities.
 - Priorities are your choice and training never changes them. The learner scores with the base weights alone, so priorities cannot leak into what it learns.
@@ -209,6 +209,24 @@ The base weights and priorities never change here; only learned counts do.
 After about two weeks of use, copy the usage events again and rerun `SwitchReplay`.
 - If retuned base weights beat the current ones by 2 points or more on average, update the base weights. Leave the priorities alone.
 - If pairwise learning beats fixed weights by 2 points or more, add it, saving only the base weights in a versioned pref that falls back to the defaults if damaged.
+
+## Widget hour priority: x2 to x6
+
+The widget changed little with the time of day, so its hour priority went from x2 to x6. This is a preference: it changes only the widget's multiplier, not the base weights.
+
+**Data:** 1,559 openings from the home screen, 22 to 31 Dec 2026, each predicted from earlier data only. "Replaced by the clock" is how many apps change on average when only the hour is moved by 3 or more.
+
+| Hour priority | Hit rate, first 5 | Hit rate, all 10 | First 5 replaced by the clock | All 10 replaced by the clock |
+|---|---|---|---|---|
+| x0 | 58.4% | 74.8% | 0 | 0 |
+| x2 (before) | 60.7% | 76.1% | 0.6 | 1.0 |
+| **x6 (now)** | **61.0%** | **76.4%** | **1.0** | **1.9** |
+| x12 | 60.4% | 75.9% | 1.3 | 2.5 |
+
+- The hit rates of x2, x6 and x12 are within noise of each other (x6 against x2, first 5: 95% range -0.6 to +0.9).
+- **Worked example:** the hour's top app now gets up to 0.35 x 6 = 2.1 points. The last app used gets 2.5 and the one before it 1.25, so an app you always open at 8 AM can reach the first or second place at 8 AM, once its overall use is added. Before, it got at most 0.7.
+- The hour is now read in local time everywhere. The check for "a new hour has started" used UTC hours, which in India change at half past, so a widget left on the home screen could follow the old hour for 30 minutes.
+- Limit: the x6 row was picked and measured on the same 10 days.
 
 ## Live metrics (App info)
 

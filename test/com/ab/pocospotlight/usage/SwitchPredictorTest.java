@@ -55,6 +55,17 @@ public class SwitchPredictorTest {
         check("used at another hour", c.x[c.apps.indexOf("c")][SwitchPredictor.TIME], 0.0);
         check("overall use", c.x[c.apps.indexOf("c")][SwitchPredictor.FREQUENCY], 1.0);
 
+        // The widget follows the hour: the hour's top app passes even the last app used, but only at its hour.
+        double[] atHome = SwitchPredictor.weightsFor(SwitchPredictor.baseWeights(), SwitchPredictor.WIDGET);
+        Map<String, Integer> habits = new HashMap<>();
+        for (String app : recents) habits.put("14|" + app, 10); // all used equally over the day
+        habits.put("9|g", 10);
+        habits.put("20|f", 10);
+        check("hour app first at its hour", SwitchPredictor.candidates(recents, NONE, null, habits, 20000, 9, Collections.emptySet())
+                .top(atHome, 2, -1), Arrays.asList(6, 0));
+        check("another hour, another app", SwitchPredictor.candidates(recents, NONE, null, habits, 20000, 20, Collections.emptySet())
+                .top(atHome, 2, -1), Arrays.asList(5, 0));
+
         // Priorities are relative: after any update of the base weights each place keeps the same multipliers.
         double[] base = SwitchPredictor.baseWeights();
         double[] updated = PairwiseRanker.update(base, base, new double[]{0, 0.9, 0.9, 0}, new double[][]{{0.9, 0, 0, 0.9}}, 0.2, 0.005);
