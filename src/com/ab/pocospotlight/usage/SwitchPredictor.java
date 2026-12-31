@@ -28,7 +28,7 @@ public final class SwitchPredictor {
     // What the user wants each place to favour, as multipliers of the base weights. Training never changes these.
     public static final double[] QUICKBALL = {1, 1, 0, 0};
     public static final double[] EMPTY_SEARCH = {1.25, 1.2, 1.5, 1.5};
-    public static final double[] WIDGET = {1.25, 1, 2, 1};
+    public static final double[] WIDGET = {1.25, 1, 6, 1};
     /** Never shown in the widget or Quickball: the phone's built-in Security app. Training and search still see it. */
     public static final Set<String> HIDDEN = Collections.singleton("com.miui.securitycenter");
 

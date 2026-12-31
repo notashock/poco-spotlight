@@ -179,7 +179,11 @@ public final class SwitchSuggestions {
         return sb.toString();
     }
 
-    private static long epochHour() { return System.currentTimeMillis() / 3_600_000L; }
+    /** Changes when the local clock's hour does, also where the time zone is not a whole number of hours (India). */
+    private static long epochHour() {
+        long now = System.currentTimeMillis();
+        return Math.floorDiv(now + java.util.TimeZone.getDefault().getOffset(now), 3_600_000L);
+    }
 
     /** Worker thread. Same place, fresh data; skipped when a newer switch already replaced it. */
     private static void rebuild(Context ctx, Snapshot old) {
