@@ -862,6 +862,7 @@ public class WellbeingActivity extends Activity {
         in.access.add(new String[]{"Notification access",
                 listeners != null && listeners.contains(ctx.getPackageName() + "/") ? "On" : "Off"});
         in.access.add(new String[]{"Usage access", UsageHistory.hasAccess(ctx) ? "On" : "Off"});
+        if (HealthSleep.supported()) in.access.add(new String[]{"Sleep from Health Connect", HealthSleep.allowed(ctx) ? "On" : "Off"});
         in.access.add(new String[]{"Display over apps", Settings.canDrawOverlays(ctx) ? "On" : "Off"});
 
         long today = LocalDate.now().toEpochDay();

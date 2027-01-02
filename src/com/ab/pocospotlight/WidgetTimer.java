@@ -1,6 +1,7 @@
 package com.ab.pocospotlight;
 
 import com.ab.pocospotlight.index.*;
+import com.ab.pocospotlight.usage.HealthSleep;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
@@ -34,8 +35,14 @@ public class WidgetTimer extends BroadcastReceiver {
                 SystemClock.elapsedRealtime() + AlarmManager.INTERVAL_HALF_HOUR, AlarmManager.INTERVAL_HALF_HOUR, tick);
     }
 
-    /** Off the main thread. */
+    /** Off the main thread. Draws what is known now, and once more if a health app has recorded new sleep. */
     static void refreshWidgets(Context ctx) {
+        redraw(ctx);
+        HealthSleep.sync(ctx, false, () -> redraw(ctx));
+    }
+
+    /** Off the main thread. */
+    static void redraw(Context ctx) {
         TimeAppsWidgetProvider.refresh(ctx);
         AwayTimeWidgetProvider.refresh(ctx);
         AwayCompareWidgetProvider.refresh(ctx);

@@ -81,6 +81,28 @@ public class SleepTimeTest {
         check("next bedtime tomorrow", usual.nextBed(at(23.5), ZONE), at(47));
         check("bedtime after midnight", new SleepTime(30, 450, 9).nextBed(at(16), ZONE), at(24.5));
 
+        // A health app recorded 0:30-3:00 and 3:15-6:30, and a nap at 14:00; the phone was away from 23:00 to 7:00.
+        List<long[]> rec = breaks(3.25, 6.5, 0.5, 3, 14, 14.5);
+        SleepTime known = new SleepTime(-60, 420, 9, rec);
+        check("recorded night instead of the estimate", asleep(known, -1, 7), "0.5-3.0 3.25-6.5");
+        check("recorded nap", asleep(known, 13, 16), "14.0-14.5");
+        check("the phone was in use until 1 AM", asleep(known, 1, 7), "1.0-3.0 3.25-6.5");
+        check("the next night is still estimated", asleep(known, 22.5, 31), "22.5-31.0");
+        check("nights recorded", known.recordedNights(DATE.plusDays(1), 7, ZONE), 1);
+        SleepTime part = new SleepTime(-60, 420, 9, breaks(0, 2));
+        check("two recorded hours do not replace a night", asleep(part, -0.5, 7), "-0.5-7.0");
+        check("two apps, one night", asleep(new SleepTime(-60, 420, 9, breaks(0, 6, 0.5, 6.5)), -1, 7), "0.0-6.5");
+        s = SleepTime.learn(breaks(-1, 7, 23, 31, 47, 55), breaks(1, 6, 25, 30, 49, 54, 62, 65), DATE, DATE.plusDays(2), ZONE);
+        check("usual bedtime from recorded nights", s.bed, 60);
+        check("usual wake-up, without the nap", s.wake, 360);
+        StringBuilder cut = new StringBuilder();
+        for (long[] p : SleepTime.without(0, 10, java.util.Arrays.asList(new long[]{8, 12}, new long[]{0, 1}, new long[]{4, 5}))) {
+            cut.append(p[0]).append('-').append(p[1]).append(' ');
+        }
+        check("awake times cut out", cut.toString(), "1-4 5-8 ");
+        check("saved and read back", HealthSleep.write(HealthSleep.parse("5,9;20,30")), "5,9;20,30");
+        check("nothing saved", HealthSleep.parse("").size(), 0);
+
         if (failures > 0) {
             System.out.println(failures + " SleepTime checks failed");
             System.exit(1);

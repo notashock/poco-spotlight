@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ab.pocospotlight"
-    android:versionCode="107"
-    android:versionName="1.10.1">
+    android:versionCode="108"
+    android:versionName="1.10.2">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -16,6 +16,9 @@
     <!-- The water block steps aside for calls (water/WaterGate). -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />
+    <!-- Android 14+: recorded sleep instead of an estimate (usage/HealthSleep). Only sleep, and read only. -->
+    <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -190,6 +193,20 @@
             android:excludeFromRecents="true"
             android:taskAffinity="com.ab.pocospotlight.awaytime"
             android:theme="@style/AwayTimeTheme" />
+
+        <!-- Health Connect only lets an app ask if it has this page, which says what the sleep is used for. -->
+        <activity
+            android:name=".HealthAccessActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="@string/health_access_title"
+            android:permission="android.permission.START_VIEW_PERMISSION_USAGE"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.Alert">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW_PERMISSION_USAGE" />
+                <category android:name="android.intent.category.HEALTH_PERMISSIONS" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".AwayTimeWidgetProvider"

@@ -38,14 +38,19 @@ public final class AwayTimeHistory {
         long now = System.currentTimeMillis();
         LocalDate today = AwayTime.dateAt(now, zone);
         if (prefs.getLong("slept_on", -1) == today.toEpochDay()) {
-            return new SleepTime(prefs.getInt("bed", 0), prefs.getInt("wake", 0), prefs.getInt("nights", 0));
+            return new SleepTime(prefs.getInt("bed", 0), prefs.getInt("wake", 0), prefs.getInt("nights", 0), HealthSleep.saved(ctx));
         }
         LocalDate first = today.minusDays(LOOK_BACK);
         long from = AwayTime.dayOf(first, zone).start - LEAD_MS;
-        SleepTime s = SleepTime.learn(AwayTime.breaks(read(ctx, from, now), now), first, today.minusDays(1), zone);
+        SleepTime s = SleepTime.learn(AwayTime.breaks(read(ctx, from, now), now), HealthSleep.saved(ctx), first, today.minusDays(1), zone);
         prefs.edit().putInt("bed", s.bed).putInt("wake", s.wake).putInt("nights", s.nights)
                 .putLong("slept_on", today.toEpochDay()).apply();
         return s;
+    }
+
+    /** A health app recorded another night, or corrected one: work out the last days again at the next load. */
+    static synchronized void forget(Context ctx) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("slept_on").remove("added24_on").apply();
     }
 
     private static List<WellbeingStats.Event> read(Context ctx, long from, long now) {
