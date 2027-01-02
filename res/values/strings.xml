@@ -15,4 +15,6 @@
     <string name="spotlight_widget_desc">Spotlight search bar, with shortcuts from two rows up</string>
     <string name="accessibility_desc">Allows Spotlight to take screenshots, toggle split screen, and lock screen on command.</string>
     <string name="log_water">Log water</string>
+    <string name="health_access_title">How Spotlight uses your sleep data</string>
+    <string name="health_access_text">Spotlight reads only when you slept, and nothing else from Health Connect. It uses it to tell sleep from time away in the widgets and on the weekly card. The last nights are kept in the app on this phone, are never sent anywhere, and are deleted the next time it runs after you turn the access off.</string>
 </resources>

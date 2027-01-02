@@ -32,7 +32,9 @@ public class AwayTimeActivity extends Activity {
 
     private static final int WHITE = 0xFFFFFFFF, SOFT = 0xD9FFFFFF;
 
-    private TextView total, range, average, note;
+    private static final int HEALTH_NIGHTS = 7;
+
+    private TextView total, range, average, note, health;
     private WeekView week;
     private int loadSeq;
 
@@ -75,6 +77,10 @@ public class AwayTimeActivity extends Activity {
         card.addView(week, chart);
         note = text("", 12, SOFT, "sans-serif");
         card.addView(note, below(12));
+        health = text("", 12, WHITE, "sans-serif");
+        health.setPadding(0, dp(8), 0, dp(8));
+        health.setVisibility(View.GONE);
+        card.addView(health, below(4));
 
         ImageView close = icon(R.drawable.ic_qb_close);
         close.setContentDescription("Close");
@@ -111,6 +117,7 @@ public class AwayTimeActivity extends Activity {
         range.setText(f.format(monday) + " – " + f.format(monday.plusDays(6)));
         week.set(monday, new AwayTime.Day[0]);
         if (!UsageHistory.hasAccess(this)) {
+            health.setVisibility(View.GONE);
             total.setText("–");
             average.setText("–");
             note.setText("Away time comes from Android's screen and unlock history. Tap here to allow Usage access.");
@@ -119,7 +126,18 @@ public class AwayTimeActivity extends Activity {
         }
         note.setOnClickListener(null);
         note.setClickable(false);
-        note.setText("Counted all day, from screen off until you unlock or use the phone. Your sleep is estimated and left out.");
+        load(today, monday);
+        // On this screen the phone always allows the read; the widgets need the background permission as well.
+        Context app = getApplicationContext();
+        HealthSleep.sync(this, true, () -> {
+            runOnUiThread(() -> {
+                if (!isFinishing()) load(today, monday);
+            });
+            WidgetTimer.redraw(app);
+        });
+    }
+
+    private void load(LocalDate today, LocalDate monday) {
         int seq = ++loadSeq;
         Context app = getApplicationContext();
         SearchIndex.IO.execute(() -> {
@@ -132,13 +150,30 @@ public class AwayTimeActivity extends Activity {
                     total.setText(hrMin(AwayTime.totalMs(days)));
                     average.setText(avg < 0 ? "–" : hrMin(avg));
                     week.set(monday, days);
+                    note.setText("Counted all day, from screen off until you unlock or use the phone. Your sleep is left out.");
                     note.append(sleep.learned() ? " You usually sleep from " + clock(sleep.bed) + " to " + clock(sleep.wake) + "."
                             : " Until your usual hours are known, " + clock(sleep.bed) + " to " + clock(sleep.wake) + " is assumed.");
+                    showHealth(sleep.recordedNights(today, HEALTH_NIGHTS, ZoneId.systemDefault()));
                 });
             } catch (RuntimeException e) {
                 DebugLog.e("wellbeing", "away time load failed", e);
             }
         });
+    }
+
+    /** Where the sleep comes from, and the next step towards recorded sleep. */
+    private void showHealth(int nights) {
+        health.setVisibility(HealthSleep.supported() ? View.VISIBLE : View.GONE);
+        if (!HealthSleep.allowed(this)) {
+            health.setText("Sleep is estimated from phone breaks. Tap to use the sleep your health app recorded.");
+            health.setOnClickListener(v -> HealthSleep.ask(this));
+        } else if (nights == 0) {
+            health.setText("Health Connect has no recent nights, so sleep is estimated. Turn on sleep sharing in your health app. Tap to open Health Connect.");
+            health.setOnClickListener(v -> HealthSleep.openSettings(this));
+        } else {
+            health.setText("Your health app recorded " + nights + " of the last " + HEALTH_NIGHTS + " nights. The others are estimated.");
+            health.setOnClickListener(v -> HealthSleep.openSettings(this));
+        }
     }
 
     /** Minutes after midnight, or before it if negative, as a time of day. */
